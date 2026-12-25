@@ -87,6 +87,19 @@ export function inRing(ring, x, y) {
   }
   return s;
 }
+// Is a point on land? The coastline is sorted into narrow strips by latitude, so only the few pieces at the same height are looked at.
+export function landIndex(features, step = 0.02) {
+  const strips = new Map(), at = (y) => Math.floor(y / step);
+  for (const f of features) for (const r of f.geometry.coordinates) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j]; if (yi === yj) continue;
+    for (let k = at(Math.min(yi, yj)), e = at(Math.max(yi, yj)); k <= e; k++) { let s = strips.get(k); if (!s) strips.set(k, (s = [])); s.push(xi, yi, xj, yj); }
+  }
+  return (x, y) => {
+    const s = strips.get(at(y)) ?? []; let inside = false;
+    for (let o = 0; o < s.length; o += 4) { const yi = s[o + 1], yj = s[o + 3]; if (yi > y !== yj > y && x < ((s[o + 2] - s[o]) * (y - yi)) / (yj - yi) + s[o]) inside = !inside; }
+    return inside;
+  };
+}
 export function inside(geometry, lon, lat) {
   const ps = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.type === "MultiPolygon" ? geometry.coordinates : [];
   return ps.some((p) => inRing(p[0], lon, lat) && !p.slice(1).some((h) => inRing(h, lon, lat)));

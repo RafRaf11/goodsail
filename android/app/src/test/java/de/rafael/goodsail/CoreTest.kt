@@ -33,5 +33,12 @@ class CoreTest {
         val o = clip(doubleArrayOf(-5.0, -5.0, 15.0, -5.0, 15.0, 15.0, -5.0, 15.0), 8, 0.0, 0.0, 10.0, 10.0); assertEquals(8, o.size); assertTrue(o.all { it == 0.0 || it == 10.0 }); assertEquals(0, clip(doubleArrayOf(20.0, 20.0, 30.0, 20.0, 30.0, 30.0), 6, 0.0, 0.0, 10.0, 10.0).size)
     }
     @Test fun alertsOnlyOnce() { val (n, k) = Alerts.fresh(setOf("a", "b"), setOf("b", "c")); assertEquals(setOf("a"), n); assertEquals(setOf("a", "b"), k) }
+    @Test fun landIndex() {
+        val f = org.json.JSONObject(java.io.File("src/main/assets/map.json").readText()).getJSONObject("land").getJSONArray("features")
+        val rings = List(f.length()) { f.getJSONObject(it).getJSONObject("geometry").getJSONArray("coordinates") }.flatMap { c -> List(c.length()) { c.getJSONArray(it).let { r -> Ring(DoubleArray(r.length()) { i -> r.getJSONArray(i).getDouble(0) }, DoubleArray(r.length()) { i -> r.getJSONArray(i).getDouble(1) }) } } }
+        val t0 = System.nanoTime(); val x = LandIndex(rings); val t1 = System.nanoTime(); val q = java.util.Random(1); val p = List(4000) { if (it < 3000) -121.02 + q.nextDouble() * 4.04 to 32.3 + q.nextDouble() * 2.44 else -140 + q.nextDouble() * 60 to 5 + q.nextDouble() * 60 }
+        val slow = p.map { (a, b) -> rings.count { it.has(a, b) } % 2 == 1 }; val t2 = System.nanoTime(); assertEquals(slow, p.map { (a, b) -> x.has(a, b) }); val t3 = System.nanoTime()
+        println("land index: built in ${(t1 - t0) / 1000000} ms, 4000 points ${(t2 - t1) / 1000000} ms before, ${(t3 - t2) / 1000} µs now")
+    }
     @Test fun roads() { val s = shapes(java.io.File("src/main/assets/roads.bin").readBytes()); assertTrue(s.size > 10000); assertTrue(s.all { it.kind in listOf(0, 1, 2, 3, 4, 6) && it.x0 > mx(-180.0) && it.x1 < mx(-34.0) && it.y0 > my(77.0) && it.y1 < my(-26.0) }) }
 }

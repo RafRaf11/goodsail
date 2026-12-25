@@ -102,13 +102,8 @@ function landPath() {
   land = new Path2D();
   for (const f of S.geo.land.features) for (const ring of f.geometry.coordinates) { ring.forEach(([x, y], i) => (i ? land.lineTo(px(x), py(y)) : land.moveTo(px(x), py(y)))); land.closePath(); }
 }
-const probe = field.getContext("2d");
-const dry = new Map();
-function onLand(lat, lon) {
-  const k = `${lat.toFixed(4)},${lon.toFixed(4)}`;
-  if (!dry.has(k)) dry.set(k, probe.isPointInPath(land, px(lon), py(lat), "evenodd"));
-  return dry.get(k);
-}
+let ground;
+const onLand = (lat, lon) => ground(lon, lat);
 // Colours for the chosen hour. Land is cut out, so they never cover a coast.
 function paintField() {
   if (!S.fc || !ready) return;
@@ -469,4 +464,4 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && S.
 setInterval(() => { if (!document.hidden) { ageLine(); if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);
 const [geo, roads, names, depth] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("roads.bin").then((r) => r.arrayBuffer()), fetch("names.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null)]);
 S.geo = geo; S.detail = C.shapes(roads); S.names = names.filter((n) => !C.PLACES.some((p) => p.name === n[0])); if (depth) S.depth = new C.Depth(depth);
-landPath(); await saved(); makeMap(); all(); update();
+landPath(); ground = C.landIndex(S.geo.land.features); await saved(); makeMap(); all(); update();

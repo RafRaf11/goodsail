@@ -109,6 +109,22 @@ class Ring(val x: DoubleArray, val y: DoubleArray) {
         return inside
     }
 }
+/** Is a point on land? The coastline is sorted into narrow strips by latitude, so only the few pieces at the same height are looked at. */
+class LandIndex(rings: List<Ring>) {
+    private val step = .02; private val s0 = floor(rings.minOf { it.s } / step).toInt(); private val from: IntArray; private val e: DoubleArray
+    private fun strip(y: Double) = floor(y / step).toInt() - s0
+    init {
+        val count = IntArray(strip(rings.maxOf { it.n }) + 2)
+        fun each(f: (Int, Ring, Int, Int) -> Unit) { for (r in rings) { var j = r.x.size - 1; for (i in r.x.indices) { if (r.y[i] != r.y[j]) for (k in strip(min(r.y[i], r.y[j]))..strip(max(r.y[i], r.y[j]))) f(k, r, i, j); j = i } } }
+        each { k, _, _, _ -> count[k + 1]++ }; for (k in 1 until count.size) count[k] += count[k - 1]; from = count; e = DoubleArray(4 * count.last()); val at = count.copyOf()
+        each { k, r, i, j -> val o = 4 * at[k]++; e[o] = r.x[i]; e[o + 1] = r.y[i]; e[o + 2] = r.x[j]; e[o + 3] = r.y[j] }
+    }
+    fun has(x: Double, y: Double): Boolean {
+        val k = strip(y); if (k < 0 || k + 1 >= from.size) return false; var inside = false
+        for (n in from[k] until from[k + 1]) { val o = 4 * n; val yi = e[o + 1]; val yj = e[o + 3]; if ((yi > y) != (yj > y) && x < (e[o + 2] - e[o]) * (y - yi) / (yj - yi) + e[o]) inside = !inside }
+        return inside
+    }
+}
 class Zone(val id: String, val parts: List<List<Ring>>) { fun has(lon: Double, lat: Double) = parts.any { p -> p[0].has(lon, lat) && p.drop(1).none { it.has(lon, lat) } } }
 class Warning(val id: String, val event: String, val from: Long, val to: Long, val zones: List<String>, val text: String) {
     val level = if (Regex("gale|storm|hurricane|tropical|tsunami|special marine", RegexOption.IGNORE_CASE).containsMatchIn(event) && !event.contains("watch", true)) BAD else CARE

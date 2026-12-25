@@ -24,13 +24,14 @@ private const val FAR_GAP = 8e-6   // about one dot of the screen at zoom 7.5
 /** What's in the app itself: coast, warning zones, depths. */
 class Geo(c: Context) {
     val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>
-    private val dry = HashMap<Long, Boolean>(); private val zoneOf = HashMap<Long, List<String>>()
+    private val ground: LandIndex; private val zoneOf = HashMap<Long, List<String>>()
     init {
         fun ring(a: JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
         fun rings(a: JSONArray) = List(a.length()) { ring(a.getJSONArray(it)) }
         val m = JSONObject(c.assets.open("map.json").use { it.readBytes() }.decodeToString())
         fun features(k: String) = m.getJSONObject(k).getJSONArray("features").let { f -> List(f.length()) { f.getJSONObject(it) } }
         land = features("land").flatMap { rings(it.getJSONObject("geometry").getJSONArray("coordinates")) }
+        ground = LandIndex(land)
         zones = features("zones").map { f -> val g = f.getJSONObject("geometry"); val k = g.getJSONArray("coordinates"); Zone(f.getJSONObject("properties").getString("id"), if (g.getString("type") == "Polygon") listOf(rings(k)) else List(k.length()) { rings(k.getJSONArray(it)) }) }
         coast = land.map { r -> Shape(5, DoubleArray(r.x.size * 2) { if (it % 2 == 0) mx(r.x[it / 2]) else my(r.y[it / 2]) }) }
         roads = shapes(c.assets.open("roads.bin").use { it.readBytes() })
@@ -40,7 +41,7 @@ class Geo(c: Context) {
         depth = Depth(c.assets.open("depth.bin").use { it.readBytes() })
     }
     private fun key(lat: Double, lon: Double) = Math.round(lat * 1e5) * 100_000_000L + Math.round(lon * 1e5)
-    @Synchronized fun onLand(lat: Double, lon: Double) = dry.getOrPut(key(lat, lon)) { land.count { it.has(lon, lat) } % 2 == 1 }
+    fun onLand(lat: Double, lon: Double) = ground.has(lon, lat)
     @Synchronized fun zonesAt(s: Spot) = zoneOf.getOrPut(key(s.lat, s.lon)) { zones.filter { it.has(s.lon, s.lat) }.map { it.id } }
 }
 
