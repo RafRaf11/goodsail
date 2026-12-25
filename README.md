@@ -6,7 +6,8 @@ Is it good to sail? Wind, gusts, waves, currents, tides, buoys and official warn
 Live: https://sail.rmanhart.org. All data comes free from NOAA. For planning, not for navigation.
 
 - `server/`: data fetcher, web server and the website
+- `android/`: the Android app
 - `deploy/deploy.sh`: puts it on the home server
 - `tests/`: `node --test tests/core.test.mjs`
 
-Coastline © OpenStreetMap contributors (ODbL). Map drawing: MapLibre GL JS (licence in `server/static/vendor`).
+Coastline, roads and place names © OpenStreetMap contributors (ODbL). Map drawing: MapLibre GL JS (licence in `server/static/vendor`).

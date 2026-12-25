@@ -1,0 +1,201 @@
+package de.rafael.goodsail
+
+// Data and rules without any screen in it. Same rules as server/static/core.js: change both together.
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.*
+
+const val HOUR = 3_600_000L
+const val KMH = 1.852
+const val METRE = 0.3048
+const val DEG = PI / 180
+
+data class Spot(val name: String, val lat: Double, val lon: Double, val buoy: String? = null)
+val PLACES = listOf(
+    Spot("Santa Barbara", 34.398, -119.69), Spot("Ventura", 34.243, -119.275), Spot("Channel Islands Harbor", 34.152, -119.235), Spot("Marina del Rey", 33.958, -118.468),
+    Spot("King Harbor", 33.838, -118.405), Spot("Los Angeles", 33.698, -118.245), Spot("Long Beach", 33.714, -118.16), Spot("Newport Beach", 33.585, -117.885), Spot("Dana Point", 33.448, -117.7),
+    Spot("Oceanside", 33.198, -117.408), Spot("Mission Bay", 32.755, -117.27), Spot("San Diego", 32.655, -117.235), Spot("Avalon", 33.352, -118.312), Spot("Two Harbors", 33.452, -118.49),
+    Spot("Santa Cruz Island", 34.03, -119.68), Spot("Santa Rosa Island", 34.02, -120.04), Spot("San Miguel Island", 34.065, -120.34), Spot("Santa Barbara Island", 33.485, -119.02),
+    Spot("San Clemente Island", 33.02, -118.55), Spot("San Nicolas Island", 33.28, -119.49))
+
+data class Limits(val wind: Double = 22.0, val gust: Double = 28.0, val wave: Double = 7.0)
+const val NONE = 0; const val GOOD = 1; const val CARE = 2; const val BAD = 3
+
+fun time(s: String): Long = OffsetDateTime.parse(s).toInstant().toEpochMilli()
+fun JSONObject.num(k: String): Double? = optDouble(k).takeIf { !it.isNaN() }
+fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
+
+class Corners(val k: IntArray, val g: DoubleArray)
+class Hour(val wind: Double?, val wdir: Double?, val gust: Double?, val wave: Double?, val wper: Double?, val wvdir: Double?, val vis: Double?, val cur: Double?, val cdir: Double?)
+
+class Forecast(private val b: ByteArray) {
+    val head: JSONObject; val start: Long; val end: Long; val made: Long; val hours: Int
+    private val lat0: Double; private val lon0: Double; private val step: Double; private val ny: Int; private val nx: Int; private val cell: Int
+    private class Field(val at: Int, val scale: Double)
+    private val fields = HashMap<String, Field>()
+    init {
+        val n = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int
+        require(n in 2..b.size - 4) { "This forecast file can't be read" }
+        head = JSONObject(String(b, 4, n)); hours = head.getInt("hours"); start = time(head.getString("start")); end = start + (hours - 1) * HOUR; made = time(head.getString("made"))
+        lat0 = head.getDouble("lat0"); lon0 = head.getDouble("lon0"); step = head.getDouble("step"); ny = head.getInt("ny"); nx = head.getInt("nx"); cell = ny * nx
+        val f = head.getJSONArray("fields")
+        for (i in 0 until f.length()) f.getJSONObject(i).let { fields[it.getString("name")] = Field(4 + n + i * hours * cell, it.getDouble("scale")) }
+        require(head.getInt("v") == 1 && b.size >= 4 + n + f.length() * hours * cell) { "This forecast file can't be read" }
+    }
+    /** The four grid points around a position with their weights. */
+    fun corners(lat: Double, lon: Double): Corners? {
+        val y = (lat - lat0) / step; val x = (lon - lon0) / step
+        if (y < 0 || x < 0 || y > ny - 1 || x > nx - 1) return null
+        val j = min(ny - 2, y.toInt()); val i = min(nx - 2, x.toInt()); val q = y - j; val p = x - i; val k = j * nx + i
+        return Corners(intArrayOf(k, k + 1, k + nx, k + nx + 1), doubleArrayOf((1 - p) * (1 - q), p * (1 - q), (1 - p) * q, p * q))
+    }
+    fun hour(t: Long) = ((t - start).toDouble() / HOUR).roundToInt()
+    /** Points without data are left out; null when nothing is near. */
+    fun value(name: String, n: Int, c: Corners?): Double? {
+        val f = fields[name]; if (c == null || f == null || n < 0 || n >= hours) return null
+        var s = 0.0; var w = 0.0
+        for (i in 0..3) { val v = b[f.at + n * cell + c.k[i]].toInt() and 255; if (v != 255) { s += v * c.g[i]; w += c.g[i] } }
+        return if (w > .05) s / w * f.scale else null
+    }
+    fun angle(name: String, n: Int, c: Corners?): Double? {
+        val f = fields[name]; if (c == null || f == null || n < 0 || n >= hours) return null
+        var u = 0.0; var v = 0.0; var w = 0.0
+        for (i in 0..3) { val x = b[f.at + n * cell + c.k[i]].toInt() and 255; if (x != 255) { val a = x * f.scale * DEG; u += sin(a) * c.g[i]; v += cos(a) * c.g[i]; w += c.g[i] } }
+        return if (w > .05) (atan2(u, v) / DEG + 360) % 360 else null
+    }
+    fun at(n: Int, lat: Double, lon: Double): Hour {
+        val c = corners(lat, lon)
+        fun v(k: String) = value(k, n, c)
+        fun a(k: String) = angle(k, n, c)
+        return Hour(v("wind"), a("wdir"), v("gust"), v("wave"), v("wper"), a("wvdir"), v("vis"), v("cur"), a("cdir"))
+    }
+}
+
+class Depth(b: ByteArray) {
+    private val h: JSONObject; private val d: ByteBuffer; private val at: Int
+    init { d = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN); val n = d.getInt(0); h = JSONObject(String(b, 4, n)); at = 4 + n }
+    fun feet(lat: Double, lon: Double): Int? {
+        val j = floor((h.getDouble("north") - lat) / h.getDouble("dlat")).toInt(); val i = floor((lon - h.getDouble("west")) / h.getDouble("dlon")).toInt()
+        return if (j < 0 || i < 0 || j >= h.getInt("ny") || i >= h.getInt("nx")) null else d.getShort(at + 2 * (j * h.getInt("nx") + i)).toInt()
+    }
+}
+
+// ---- both units, always ----
+fun r(x: Double, d: Int = 0): String = String.format(Locale.US, "%.${d}f", x)
+class Two(val a: String, val b: String) { override fun toString() = "$a · $b" }
+object Both {
+    fun speed(kn: Double) = Two("${r(kn)} kn", "${r(kn * KMH)} km/h")
+    fun slow(kn: Double) = Two("${r(kn, 1)} kn", "${r(kn * KMH, 1)} km/h")
+    fun height(ft: Double) = Two("${r(ft, 1)} ft", "${r(ft * METRE, 1)} m")
+    fun depth(ft: Double) = Two("${r(ft)} ft", "${r(ft * METRE, if (ft < 65) 1 else 0)} m")
+    fun far(nm: Double) = Two("${r(nm, if (nm < 10) 1 else 0)} nm", "${r(nm * KMH, if (nm < 5) 1 else 0)} km")
+    fun temp(c: Double) = Two("${r(c * 9 / 5 + 32)} °F", "${r(c)} °C")
+}
+fun sector(d: Double) = listOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")[(d / 22.5).roundToInt() % 16]
+
+// ---- areas and warnings ----
+class Ring(val x: DoubleArray, val y: DoubleArray) {
+    val w = x.min(); val e = x.max(); val s = y.min(); val n = y.max()
+    fun has(px: Double, py: Double): Boolean {
+        if (px < w || px > e || py < s || py > n) return false
+        var inside = false; var j = x.size - 1
+        for (i in x.indices) { if ((y[i] > py) != (y[j] > py) && px < (x[j] - x[i]) * (py - y[i]) / (y[j] - y[i]) + x[i]) inside = !inside; j = i }
+        return inside
+    }
+}
+class Zone(val id: String, val parts: List<List<Ring>>) { fun has(lon: Double, lat: Double) = parts.any { p -> p[0].has(lon, lat) && p.drop(1).none { it.has(lon, lat) } } }
+class Warning(val id: String, val event: String, val from: Long, val to: Long, val zones: List<String>, val text: String) {
+    val level = if (Regex("gale|storm|hurricane|tropical|tsunami|special marine", RegexOption.IGNORE_CASE).containsMatchIn(event) && !event.contains("watch", true)) BAD else CARE
+    fun activeAt(t: Long) = from <= t + HOUR / 2 && t - HOUR / 2 <= to
+}
+
+// ---- rating ----
+class Rating(val level: Int, val why: List<String>) { val sentence get() = why.joinToString(", ").replaceFirstChar { it.uppercase() } }
+/** Bad from the limits on, caution from three quarters of them. Without wind or waves there is never a "good". */
+fun rate(v: Hour, warnings: List<Warning>, l: Limits): Rating {
+    val bad = ArrayList<String>(); val care = ArrayList<String>(); val missing = ArrayList<String>()
+    fun check(x: Double?, limit: Double, name: String, f: (Double) -> Two) { when { x == null -> missing += "no $name forecast"; x >= limit -> bad += "$name ${f(x)}"; x >= limit * .75 -> care += "$name ${f(x)}" } }
+    check(v.wind, l.wind, "wind", Both::speed); check(v.gust, l.gust, "gusts", Both::speed); check(v.wave, l.wave, "waves", Both::height)
+    if (v.wave != null && v.wave >= 3 && v.wper != null) { if (v.wper <= v.wave) bad += "steep waves, only ${r(v.wper)} s apart" else if (v.wper < v.wave * 1.6) care += "short waves, ${r(v.wper)} s apart" }
+    if (v.vis != null) { if (v.vis < .5) bad += "fog, visibility ${Both.far(v.vis)}" else if (v.vis < 2) care += "poor visibility, ${Both.far(v.vis)}" }
+    for (w in warnings) (if (w.level == BAD) bad else care) += w.event
+    return when {
+        bad.isNotEmpty() -> Rating(BAD, bad + care); missing.isNotEmpty() -> Rating(NONE, missing + care); care.isNotEmpty() -> Rating(CARE, care)
+        v.wind!! < 5 -> Rating(CARE, listOf("hardly any wind, ${Both.speed(v.wind)}: expect to motor")); else -> Rating(GOOD, listOf("wind, gusts and waves are within your limits"))
+    }
+}
+
+// ---- sun and time ----
+fun daylight(t: Long, lat: Double, lon: Double): Boolean {
+    val d = t / 864e5 - 10957.5; val g = (357.529 + .98560028 * d) * DEG; val l = (280.459 + .98564736 * d + 1.915 * sin(g) + .02 * sin(2 * g)) * DEG; val e = 23.439 * DEG
+    val ra = atan2(cos(e) * sin(l), cos(l)); val dec = asin(sin(e) * sin(l)); val h = (280.46061837 + 360.98564736629 * d + lon) * DEG - ra; val p = lat * DEG
+    return asin(sin(p) * sin(dec) + cos(p) * cos(dec) * cos(h)) > -.0145
+}
+class Slot(val t: Long, val v: Hour, val level: Int, val day: Boolean)
+/** Runs of good daylight hours, at least three hours long. */
+fun windows(hours: List<Slot>, min: Int = 3): List<LongRange> {
+    val out = ArrayList<LongRange>(); var from = -1L; var last = -1L
+    for (h in hours + null) { if (h != null && h.level == GOOD && h.day) { if (from < 0) from = h.t; last = h.t; continue }; if (from >= 0 && last - from >= (min - 1) * HOUR) out += from..last + HOUR; from = -1 }
+    return out
+}
+val PACIFIC: ZoneId = ZoneId.of("America/Los_Angeles")
+private val DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US); private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+fun local(t: Long) = Instant.ofEpochMilli(t).atZone(PACIFIC)
+fun dayText(t: Long): String = DAY.format(local(t))
+fun clock(t: Long): String = CLOCK.format(local(t))
+fun age(ms: Long): String { val m = max(0L, (ms / 6e4).roundToLong()); return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 2880 -> "${(m / 60.0).roundToInt()} h ago"; else -> "${(m / 1440.0).roundToInt()} days ago" } }
+
+// ---- tides and buoys ----
+class Water(val t: Long, val h: Double, val high: Boolean)
+class Tide(val now: Double, val rising: Boolean, val next: List<Water>)
+class Harbour(val name: String, val lat: Double, val lon: Double, val hl: List<Water>) {
+    fun at(t: Long): Tide? { val i = hl.indexOfFirst { it.t > t }; if (i < 1) return null; val a = hl[i - 1]; val b = hl[i]
+        return Tide((a.h + b.h) / 2 + (a.h - b.h) / 2 * cos(PI * (t - a.t) / (b.t - a.t)), b.h > a.h, hl.subList(i, min(hl.size, i + 2))) }
+}
+class Buoy(val id: String, val name: String, val lat: Double, val lon: Double, val time: Long, val wind: Double?, val wdir: Double?, val gust: Double?, val wave: Double?, val wper: Double?, val water: Double?)
+fun miles(a: Double, b: Double, c: Double, d: Double): Double { val s = sin((c - a) * DEG / 2).pow(2) + cos(a * DEG) * cos(c * DEG) * sin((d - b) * DEG / 2).pow(2); return 2 * 3440.065 * asin(sqrt(s)) }
+fun spotName(lat: Double, lon: Double): String { fun m(x: Double, p: String, q: String): String { val t = (abs(x) * 600).roundToLong(); return "${t / 600}° ${r(t % 600 / 10.0, 1)}′ ${if (x < 0) q else p}" }; return "${m(lat, "N", "S")}, ${m(lon, "E", "W")}" }
+
+// ---- map projection: the whole world is 0..1 ----
+fun mx(lon: Double) = (lon + 180) / 360
+fun my(lat: Double) = .5 - ln(tan(PI / 4 + lat * DEG / 2)) / (2 * PI)
+fun lonOf(x: Double) = x * 360 - 180
+fun latOf(y: Double) = atan(sinh(PI * (1 - 2 * y))) / DEG
+const val W = -121.02; const val E = -116.98; const val S = 32.3; const val N = 34.74
+
+/** A line or area in world units: 0 motorway, 1 trunk, 2 primary, 3 secondary road, 4 lake, 5 land. */
+class Shape(val kind: Int, val p: DoubleArray) {
+    var x0 = 9.0; var y0 = 9.0; var x1 = -9.0; var y1 = -9.0
+    init { for (i in 0 until p.size / 2) { x0 = min(x0, p[2 * i]); x1 = max(x1, p[2 * i]); y0 = min(y0, p[2 * i + 1]); y1 = max(y1, p[2 * i + 1]) } }
+}
+class Name(val name: String, val x: Double, val y: Double, val level: Int)
+/** Reads roads.bin, see tools/build_detail.py. */
+fun shapes(b: ByteArray): List<Shape> {
+    val out = ArrayList<Shape>(); var i = 0
+    fun next(): Int { var v = 0; var s = 0; while (true) { val x = b[i++].toInt(); v = v or ((x and 127) shl s); if (x >= 0) return v; s += 7 } }
+    fun step(): Int { val v = next(); return (v ushr 1) xor -(v and 1) }
+    while (i < b.size) { val k = b[i++].toInt(); val n = next(); var x = 0; var y = 0; val p = DoubleArray(2 * n); for (j in 0 until n) { x += step(); y += step(); p[2 * j] = mx(x / 1e5); p[2 * j + 1] = my(y / 1e5) }; out += Shape(k, p) }
+    return out
+}
+
+/** Cuts a ring to a box (Sutherland-Hodgman). Points are x, y, x, y... */
+fun clip(p: DoubleArray, n0: Int, x0: Double, y0: Double, x1: Double, y1: Double): DoubleArray {
+    var a = p.copyOf(n0)
+    for (side in 0..3) {
+        val o = DoubleArray(a.size * 2 + 4); var m = 0; val n = a.size / 2; if (n == 0) return a
+        fun d(x: Double, y: Double) = when (side) { 0 -> x - x0; 1 -> x1 - x; 2 -> y - y0; else -> y1 - y }
+        var px = a[2 * n - 2]; var py = a[2 * n - 1]; var pd = d(px, py)
+        for (i in 0 until n) { val x = a[2 * i]; val y = a[2 * i + 1]; val q = d(x, y)
+            if ((q >= 0) != (pd >= 0)) { val f = pd / (pd - q); o[m++] = px + (x - px) * f; o[m++] = py + (y - py) * f }
+            if (q >= 0) { o[m++] = x; o[m++] = y }
+            px = x; py = y; pd = q }
+        a = o.copyOf(m)
+    }
+    return a
+}

@@ -1,0 +1,40 @@
+package de.rafael.goodsail
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import com.sun.net.httpserver.HttpServer
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.net.InetSocketAddress
+
+/** Draws the screens with real data saved in src/shots/data (not in the repository: curl the five /api files there). */
+@RunWith(RobolectricTestRunner::class) @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xxhdpi")
+class ShotsTest {
+    private val c get() = RuntimeEnvironment.getApplication() as Context
+    private fun settle(n: Int = 25) { for (i in 0 until n) { Thread.sleep(60); shadowOf(Looper.getMainLooper()).idle() } }
+    private fun shot(a: Activity, name: String) { val v = a.window.decorView; for (i in 0..1) { v.draw(Canvas(Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888))); settle(if ("photo" in name) 90 else 25) }; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); val t = System.nanoTime(); v.draw(Canvas(b)); println("$name drawn in ${(System.nanoTime() - t) / 1_000_000} ms"); File("build/shots").mkdirs(); File("build/shots/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) } }
+    private fun find(v: View, d: String): View? { if (v.contentDescription == d || (v as? android.widget.TextView)?.text?.toString() == d) return v; if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), d)?.let { return it }; return null }
+    private fun all(theme: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Prefs.home(c, PLACES[3]); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); find(m.window.decorView, "Show more or less")!!.let { if (theme == "light") { it.performClick(); settle(10) } }; val root = m.window.decorView; assertTrue(Store.fc != null); shot(m, "$theme-1map")
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        val sea = sea(root)!!; Sea.zoom = 9.6; sea.go(PLACES[6]); settle(5); shot(m, "$theme-2la"); Sea.zoom = 11.6; sea.go(PLACES[11]); settle(5); shot(m, "$theme-3sandiego")
+        find(root, "Nautical")!!.performClick(); settle(20); shot(m, "$theme-4chart"); Sea.zoom = 9.0; sea.go(PLACES[12]); settle(20); shot(m, "$theme-4chartfar"); find(root, "Satellite")!!.performClick(); settle(90); shot(m, "$theme-4photo"); find(root, "Simple")!!.performClick(); find(root, "Show more or less")!!.performClick(); settle(20); shot(m, "$theme-5open")
+        a.pause().stop().destroy(); val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); shot(q.get(), "$theme-6settings"); q.pause().stop().destroy(); s.stop(0)
+    }
+    @Test fun dark() = all("dark")
+    @Test fun light() = all("light")
+}

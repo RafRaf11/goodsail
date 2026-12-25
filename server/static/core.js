@@ -165,3 +165,16 @@ export function age(ms) {
   const m = Math.max(0, Math.round(ms / 6e4));
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
 }
+
+// ---- roads and lakes ---- reads roads.bin, see tools/build_detail.py
+export function shapes(buf) {
+  const b = new Uint8Array(buf), features = [];
+  let i = 0;
+  const next = () => { let v = 0, s = 0, x; do { x = b[i++]; v |= (x & 127) << s; s += 7; } while (x > 127); return v >>> 0; }, step = () => { const v = next(); return (v >>> 1) ^ -(v & 1); };
+  while (i < b.length) {
+    const k = b[i++], n = next(), c = []; let x = 0, y = 0;
+    for (let j = 0; j < n; j++) { x += step(); y += step(); c.push([x / 1e5, y / 1e5]); }
+    features.push({ type: "Feature", properties: { k }, geometry: k === 4 ? { type: "Polygon", coordinates: [c] } : { type: "LineString", coordinates: c } });
+  }
+  return { type: "FeatureCollection", features };
+}

@@ -1,0 +1,37 @@
+package de.rafael.goodsail
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** The same cases as tests/core.test.mjs: website and app have to agree. */
+class CoreTest {
+    private fun h(wind: Double? = 12.0, gust: Double? = 15.0, wave: Double? = 3.0, wper: Double? = 12.0, vis: Double? = 10.0) = Hour(wind, 0.0, gust, wave, wper, 0.0, vis, 0.0, 0.0)
+    private fun w(e: String) = Warning("1", e, 0, 1, emptyList(), "")
+    private fun l(x: Hour, vararg w: Warning, l: Limits = Limits()) = rate(x, w.toList(), l).level
+    @Test fun rating() {
+        assertEquals(GOOD, l(h())); assertEquals(BAD, l(h(wind = 22.0))); assertEquals(BAD, l(h(gust = 28.0))); assertEquals(BAD, l(h(wave = 7.0))); assertEquals(CARE, l(h(wind = 17.0))); assertEquals(CARE, l(h(wind = 3.0)))
+        assertEquals(BAD, l(h(wave = 5.0, wper = 5.0))); assertEquals(BAD, l(h(vis = .3))); assertEquals(NONE, l(h(wave = null))); assertEquals(BAD, l(h(wave = null, wind = 30.0))); assertEquals(NONE, l(h(wind = null)))
+        assertEquals(BAD, l(h(), w("Gale Warning"))); assertEquals(CARE, l(h(), w("Small Craft Advisory"))); assertEquals(CARE, l(h(), w("Gale Watch"))); assertEquals(BAD, l(h(), l = Limits(wind = 10.0)))
+    }
+    @Test fun units() { assertEquals("22 kn · 41 km/h", "${Both.speed(22.0)}"); assertEquals("7.0 ft · 2.1 m", "${Both.height(7.0)}"); assertEquals("68 °F · 20 °C", "${Both.temp(20.0)}"); assertEquals("34° 0.0′ N, 118° 30.0′ W", spotName(33.99999, -118.5)) }
+    @Test fun file() {
+        val j = """{"v":1,"made":"2026-12-25T00:00:00Z","start":"2026-12-25T00:00:00Z","hours":1,"lat0":32,"lon0":-120,"step":1,"ny":2,"nx":2,"fields":[{"name":"wind","scale":0.25},{"name":"wdir","scale":2}]}""".toByteArray()
+        val b = ByteBuffer.allocate(4 + j.size + 8).order(ByteOrder.LITTLE_ENDIAN).putInt(j.size).put(j).put(byteArrayOf(40, 80, -1, -1, 175.toByte(), 5, -1, -1)).array(); val f = Forecast(b); val c = f.corners(32.5, -119.5)
+        assertEquals(15.0, f.value("wind", 0, c)!!, 1e-9); val a = f.angle("wdir", 0, c)!!; assertTrue(a < .01 || a > 359.99); assertNull(f.corners(35.0, -119.0)); assertNull(f.value("wind", 5, c)); assertNull(f.value("wind", 0, f.corners(33.0, -120.0)))
+        assertThrows(Exception::class.java) { Forecast(b.copyOf(b.size - 1)) }
+    }
+    @Test fun sunAndWindows() {
+        fun d(s: String) = daylight(time(s), 33.9, -118.4)
+        assertTrue(d("2026-12-25T20:00:00Z")); assertFalse(d("2026-12-25T14:40:00Z")); assertTrue(d("2026-12-25T15:10:00Z")); assertTrue(d("2026-12-26T00:40:00Z")); assertFalse(d("2026-12-26T01:05:00Z"))
+        assertEquals(listOf(0L..3 * HOUR), windows(listOf(1, 1, 1, 2, 1, 1).mapIndexed { i, x -> Slot(i * HOUR, h(), x, true) }))
+    }
+    @Test fun tide() { val x = Harbour("", 0.0, 0.0, listOf(Water(0, 0.0, false), Water(6 * HOUR, 6.0, true))).at(3 * HOUR)!!; assertEquals(3.0, x.now, 1e-9); assertTrue(x.rising) }
+    @Test fun projectionAndClip() {
+        assertEquals(33.5, latOf(my(33.5)), 1e-9); assertEquals(-118.0, lonOf(mx(-118.0)), 1e-9)
+        val o = clip(doubleArrayOf(-5.0, -5.0, 15.0, -5.0, 15.0, 15.0, -5.0, 15.0), 8, 0.0, 0.0, 10.0, 10.0); assertEquals(8, o.size); assertTrue(o.all { it == 0.0 || it == 10.0 }); assertEquals(0, clip(doubleArrayOf(20.0, 20.0, 30.0, 20.0, 30.0, 30.0), 6, 0.0, 0.0, 10.0, 10.0).size)
+    }
+    @Test fun alertsOnlyOnce() { val (n, k) = Alerts.fresh(setOf("a", "b"), setOf("b", "c")); assertEquals(setOf("a"), n); assertEquals(setOf("a", "b"), k) }
+    @Test fun roads() { val s = shapes(java.io.File("src/main/assets/roads.bin").readBytes()); assertTrue(s.size > 10000); assertTrue(s.all { it.kind in 0..4 && it.x0 > mx(-122.5) && it.x1 < mx(-115.0) && it.y0 > my(36.5) && it.y1 < my(31.0) }) }
+}

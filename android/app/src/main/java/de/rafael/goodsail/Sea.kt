@@ -1,0 +1,202 @@
+package de.rafael.goodsail
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.*
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.widget.OverScroller
+import java.util.concurrent.Executors
+import kotlin.math.*
+
+class Scale(val a: String, val b: String, val f: Double, val digits: Int, val steps: List<Pair<Double, Int>>) {
+    fun colour(v: Double): Int { var i = steps.size - 1; while (i > 0 && v < steps[i].first) i--; return steps[i].second }
+}
+private fun steps(vararg s: Pair<Double, String>) = s.map { it.first to Color.parseColor(it.second) }
+private val AIR = Scale("kn", "km/h", KMH, 0, steps(0.0 to "#CFE3F1", 5.0 to "#8CC5E3", 10.0 to "#4FB79F", 15.0 to "#A5C93D", 20.0 to "#F5C32C", 25.0 to "#EE8126", 30.0 to "#D7332E", 35.0 to "#8E2A83"))
+val SCALES = mapOf("wind" to AIR, "gust" to AIR,
+    "wave" to Scale("ft", "m", METRE, 1, steps(0.0 to "#D5E8F0", 2.0 to "#93C6DF", 4.0 to "#4E9FCF", 6.0 to "#4B77C1", 8.0 to "#6A4FB3", 10.0 to "#8E2A83", 13.0 to "#B01E4F")),
+    "cur" to Scale("kn", "km/h", KMH, 1, steps(0.0 to "#DCE9E4", 0.3 to "#A8D5C2", 0.6 to "#62B69B", 1.0 to "#2D8F85", 1.5 to "#1F6480", 2.0 to "#2F3F78")))
+val LAYERS = listOf("wind" to "Wind", "gust" to "Gusts", "wave" to "Waves", "cur" to "Current")
+val BASES = listOf("simple" to "Simple", "chart" to "Nautical", "photo" to "Satellite")
+val MARKS = listOf("–", "✓", "!", "✕")
+
+// Roads by kind (motorway, trunk, primary, secondary) and names by level: from which zoom, how wide, which colour. Same in app.js.
+private val ROAD_FROM = doubleArrayOf(5.0, 6.5, 8.6, 10.2); private val ROAD_WIDE = floatArrayOf(1.7f, 1.5f, 1.1f, .8f)
+private val ROAD_LIGHT = arrayOf("#D08A3C", "#D6A35F", "#B3A88F", "#C3BAA5"); private val ROAD_DARK = arrayOf("#A97B3F", "#8C6B40", "#4F6785", "#40546E")
+private val NAME_FROM = doubleArrayOf(5.0, 8.3, 9.3, 9.8, 11.2, 99.0, 99.0, 99.0, 99.0, 8.8); private val NAME_SIZE = floatArrayOf(14f, 13f, 12.5f, 12f, 11.5f, 0f, 0f, 0f, 0f, 10.5f)
+
+/** The map: ground, colours for the chosen hour, arrows, buoys, places. Everything is drawn here, so it also works without a connection. */
+@SuppressLint("ViewConstructor")
+class Sea(c: Context, private val geo: Geo) : View(c) {
+    companion object { var cx = 0.0; var cy = 0.0; var zoom = 0.0 }   // stays when the phone is turned
+    var layer = "wind"; var base = "simple"; var time = 0L; var spot: Spot? = null; var me: Spot? = null; var levels: Map<String, Int> = emptyMap()
+    var onTap: (Spot) -> Unit = {}
+    var free = Rect()  // paddings covered by bars and the panel
+    private val d = resources.displayMetrics.density; private val tiles = Tiles(c.applicationContext) { invalidate() }
+    private val world get() = 256.0 * d * 2.0.pow(zoom)
+    private fun sx(lon: Double) = ((mx(lon) - cx) * world + width / 2.0).toFloat()
+    private fun sy(lat: Double) = ((my(lat) - cy) * world + height / 2.0).toFloat()
+
+    // ---- colours ----
+    private val painter = Executors.newSingleThreadExecutor(); private var field: Bitmap? = null; private var wanted = ""
+    fun paintField() {
+        val f = Store.fc ?: return; val k = "$layer-$time-${Store.version}"; if (k == wanted) return; wanted = k
+        val n = f.hour(time); val name = layer; val sc = SCALES.getValue(name)
+        painter.execute {
+            if (k != wanted) return@execute
+            val w = 404; val y0 = my(N); val y1 = my(S); val h = (w * (y1 - y0) / (mx(E) - mx(W))).roundToInt(); val px = IntArray(w * h)
+            for (y in 0 until h) { val lat = latOf(y0 + (y + .5) / h * (y1 - y0)); for (x in 0 until w) px[y * w + x] = f.value(name, n, f.corners(lat, W + (x + .5) / w * (E - W)))?.let(sc::colour) ?: 0 }
+            val b = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888); post { if (k == wanted) { field = b; invalidate() } }
+        }
+    }
+
+    // ---- moving ----
+    private val scroller = OverScroller(c); private var fx = 0; private var fy = 0
+    private fun hold() { zoom = zoom.coerceIn(5.2, 15.5); cx = cx.coerceIn(mx(-122.6), mx(-115.6)); cy = cy.coerceIn(my(35.8), my(31.3)); invalidate() }
+    private fun zoomAt(f: Double, x: Float, y: Float) { val a = (x - width / 2.0) / world; val b = (y - height / 2.0) / world; val z = zoom; zoom = (zoom + ln(f) / ln(2.0)).coerceIn(5.2, 15.5); val g = 1 - 2.0.pow(z - zoom); cx += a * g; cy += b * g; hold() }
+    private val pinch = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() { override fun onScale(g: ScaleGestureDetector): Boolean { zoomAt(g.scaleFactor.toDouble(), g.focusX, g.focusY); return true } })
+    private val touch = GestureDetector(c, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); return true }
+        override fun onScroll(a: MotionEvent?, b: MotionEvent, x: Float, y: Float): Boolean { cx += x / world; cy += y / world; hold(); return true }
+        override fun onFling(a: MotionEvent?, b: MotionEvent, x: Float, y: Float): Boolean { fx = 0; fy = 0; scroller.fling(0, 0, -x.toInt(), -y.toInt(), -20000, 20000, -20000, 20000); postInvalidateOnAnimation(); return true }
+        override fun onDoubleTap(e: MotionEvent): Boolean { zoomAt(2.0, e.x, e.y); return true }
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean { tap(e.x, e.y); return true }
+    })
+    @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent): Boolean { pinch.onTouchEvent(e); if (!pinch.isInProgress) touch.onTouchEvent(e); return true }
+    override fun computeScroll() { if (scroller.computeScrollOffset()) { cx += (scroller.currX - fx) / world; cy += (scroller.currY - fy) / world; fx = scroller.currX; fy = scroller.currY; hold(); postInvalidateOnAnimation() } }
+    fun fit() {
+        if (width == 0) return; val w = width - free.left - free.right - 8 * d; val h = height - free.top - free.bottom - 8 * d
+        zoom = ln(min(w / (mx(-117.0) - mx(-120.9)), max(h, 80 * d) / (my(32.4) - my(34.6))) / (256 * d)) / ln(2.0)
+        cx = mx(-118.95) + (free.right - free.left) / 2 / world; cy = my(33.5) + (free.bottom - free.top) / 2 / world; hold()
+    }
+    fun go(s: Spot) { zoom = max(zoom, 9.0); cx = mx(s.lon) + (free.right - free.left) / 2 / world; cy = my(s.lat) + (free.bottom - free.top) / 2 / world; hold() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); painter.shutdown(); tiles.close() }
+
+    // ---- drawing ----
+    private class Hit(val x: Float, val y: Float, val s: Spot)
+    private val hits = ArrayList<Hit>()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG); private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val pic = Paint(Paint.FILTER_BITMAP_FLAG); private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val ink = 0xFF0B1626.toInt(); private val halo = 0xE6FFFFFF.toInt()
+    private var coast = Path(); private var coastFor = ""
+    private var lakes = Path(); private val roads = Array(4) { FloatArray(4096) }; private val filled = IntArray(4); private var points = DoubleArray(4096)
+    /** Coast, lakes and roads in screen points, cut to what's visible. */
+    private fun coastPath(): Path {
+        val k = "$base $cx $cy $zoom $width $height"; if (k == coastFor) return coast; coastFor = k; val m = 30.0 * d; val s = world; val ox = width / 2.0 - cx * s; val oy = height / 2.0 - cy * s
+        fun seen(g: Shape) = g.x1 * s + ox > -m && g.x0 * s + ox < width + m && g.y1 * s + oy > -m && g.y0 * s + oy < height + m
+        fun area(all: List<Shape>): Path { val p = Path().apply { fillType = Path.FillType.EVEN_ODD }
+            for (g in all) {
+                if (!seen(g)) continue; if (points.size < g.p.size) points = DoubleArray(g.p.size); val a = points; var n = 0; var lx = 1e9; var ly = 1e9
+                for (i in 0 until g.p.size / 2) { val x = g.p[2 * i] * s + ox; val y = g.p[2 * i + 1] * s + oy; if (abs(x - lx) + abs(y - ly) < 1.5) continue; a[n++] = x; a[n++] = y; lx = x; ly = y }
+                if (n < 6) continue; val o = clip(a, n, -m, -m, width + m, height + m); if (o.size < 6) continue
+                p.moveTo(o[0].toFloat(), o[1].toFloat()); for (i in 1 until o.size / 2) p.lineTo(o[2 * i].toFloat(), o[2 * i + 1].toFloat()); p.close()
+            }
+            return p }
+        coast = area(geo.coast); filled.fill(0); if (base != "simple") { lakes = Path(); return coast }
+        lakes = area(geo.roads.filter { it.kind == 4 })
+        for (g in geo.roads) {
+            val c = g.kind; if (c > 3 || zoom < ROAD_FROM[c] || !seen(g)) continue; var x0 = g.p[0] * s + ox; var y0 = g.p[1] * s + oy; val last = g.p.size / 2 - 1
+            for (i in 1..last) { val x = g.p[2 * i] * s + ox; val y = g.p[2 * i + 1] * s + oy; if (i < last && abs(x - x0) + abs(y - y0) < 3) continue
+                if (max(x, x0) > -m && min(x, x0) < width + m && max(y, y0) > -m && min(y, y0) < height + m) { if (filled[c] + 4 > roads[c].size) roads[c] = roads[c].copyOf(roads[c].size * 2); val r = roads[c]; var n = filled[c]; r[n++] = x0.toFloat(); r[n++] = y0.toFloat(); r[n++] = x.toFloat(); r[n++] = y.toFloat(); filled[c] = n }
+                x0 = x; y0 = y }
+        }
+        return coast
+    }
+    private fun drawLand(g: Canvas, path: Path, dark: Boolean) {
+        fill.color = Color.parseColor(if (dark) "#1D2B3D" else "#E9E4D8"); g.drawPath(path, fill); fill.color = Color.parseColor(if (dark) "#0F2036" else "#BFD6E6"); g.drawPath(lakes, fill)
+        val wide = (1 + (zoom - 8).coerceIn(0.0, 6.0) * .22).toFloat() * d; road.strokeCap = Paint.Cap.ROUND
+        for (c in 3 downTo 0) { road.color = Color.parseColor(if (dark) ROAD_DARK[c] else ROAD_LIGHT[c]); road.strokeWidth = ROAD_WIDE[c] * wide; if (filled[c] > 0) g.drawLines(roads[c], 0, filled[c], road) }
+        line.color = Color.parseColor(if (dark) "#6F8AA8" else "#6B6658"); line.strokeWidth = d; g.drawPath(path, line)
+    }
+    private val road = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    /** Cities on land; the closer, the more. */
+    private fun drawNames(g: Canvas, dark: Boolean) {
+        val night = dark && base == "simple"; val s = world
+        for (n in geo.names) {
+            if (zoom < NAME_FROM[n.level]) continue; val x = ((n.x - cx) * s + width / 2.0).toFloat(); val y = ((n.y - cy) * s + height / 2.0).toFloat(); if (x < 0 || y < 0 || x > width || y > height) continue
+            val sign = n.level == 9; text.textSize = NAME_SIZE[n.level] * d; text.textAlign = Paint.Align.CENTER; val w = text.measureText(n.name) + 8 * d; if (!room(x - w / 2, y - 9 * d, w, 18 * d)) continue; val b = y - (text.ascent() + text.descent()) / 2; text.style = Paint.Style.FILL
+            if (sign) { fill.color = Color.parseColor(if (night) "#3A4C66" else "#FFFFFF"); g.drawRoundRect(x - w / 2, y - 8 * d, x + w / 2, y + 8 * d, 4 * d, 4 * d, fill); line.color = Color.parseColor(if (night) "#C79A55" else "#A8702A"); line.strokeWidth = d; g.drawRoundRect(x - w / 2, y - 8 * d, x + w / 2, y + 8 * d, 4 * d, 4 * d, line) }
+            else { text.style = Paint.Style.STROKE; text.strokeWidth = 3 * d; text.strokeJoin = Paint.Join.ROUND; text.color = Color.parseColor(if (night) "#1D2B3D" else "#F6F3EC"); g.drawText(n.name, x, b, text); text.style = Paint.Style.FILL }
+            text.color = Color.parseColor(if (night) "#C9D5E4" else "#3C3A33"); g.drawText(n.name, x, b, text)
+        }
+    }
+    private fun drawTiles(g: Canvas, kind: String) {
+        val z = (zoom + .5).roundToInt().coerceIn(6, 16); val n = 1 shl z; val s = world / n
+        val x0 = floor((cx * world - width / 2.0) / s).toInt(); val x1 = floor((cx * world + width / 2.0) / s).toInt(); val y0 = floor((cy * world - height / 2.0) / s).toInt(); val y1 = floor((cy * world + height / 2.0) / s).toInt()
+        for (y in y0..y1) for (x in x0..x1) {
+            if ((x + 1.0) / n < mx(-121.1) || x.toDouble() / n > mx(-116.95) || (y + 1.0) / n < my(34.8) || y.toDouble() / n > my(32.2)) if (kind == "chart") continue
+            val l = x * s - cx * world + width / 2.0; val t = y * s - cy * world + height / 2.0; val to = RectF(l.toFloat(), t.toFloat(), (l + s).toFloat() + .6f, (t + s).toFloat() + .6f)
+            for (up in 0..7) {   // until the sharp one is there, a part of a coarser one
+                if (z - up < 6) break; val b = tiles.get(kind, z - up, x shr up, y shr up, up == 0 || (kind == "chart" && z - up <= 12) || up == 2) ?: continue
+                val q = b.width.toFloat() / (1 shl up); val fx = (x and ((1 shl up) - 1)) * q; val fy = (y and ((1 shl up) - 1)) * q
+                g.drawBitmap(b, Rect(fx.toInt(), fy.toInt(), ceil(fx + q).toInt(), ceil(fy + q).toInt()), to, pic); break
+            }
+        }
+    }
+    private val taken = ArrayList<RectF>()
+    private fun room(x: Float, y: Float, w: Float, h: Float): Boolean { val r = RectF(x, y, x + w, y + h); if (taken.any { RectF.intersects(it, r) }) return false; taken += r; return true }
+    private fun write(g: Canvas, s: String, x: Float, y: Float, size: Float, al: Paint.Align) {
+        text.textSize = size * d; text.textAlign = al; val b = y - (text.ascent() + text.descent()) / 2
+        text.style = Paint.Style.STROKE; text.strokeWidth = 3.5f * d; text.strokeJoin = Paint.Join.ROUND; text.color = halo; g.drawText(s, x, b, text); text.style = Paint.Style.FILL; text.color = ink; g.drawText(s, x, b, text)
+    }
+    override fun onDraw(g: Canvas) {
+        val dark = Palette.dark; hits.clear(); taken.clear()
+        g.drawColor(Color.parseColor(if (dark) "#0F2036" else "#CFE0EC")); val path = coastPath()
+        if (base != "simple") drawTiles(g, base)
+        field?.let { b ->
+            pic.alpha = when (base) { "simple" -> 217; "chart" -> 97; else -> 128 }; g.save(); if (base != "simple") g.clipOutPath(path)
+            g.drawBitmap(b, null, RectF(sx(W), sy(N), sx(E), sy(S)), pic); g.restore(); pic.alpha = 255
+        }
+        if (base == "simple") drawLand(g, path, dark)
+        val f = Store.fc ?: return; val n = f.hour(time)
+
+        // Places first: their names keep the arrows away.
+        val seen = PLACES.map { Hit(sx(it.lon), sy(it.lat), it) }.filter { it.x > -20 * d && it.y > -20 * d && it.x < width + 20 * d && it.y < height + 20 * d }
+        val main = setOf("Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"); val names = ArrayList<Triple<Hit, Float, Paint.Align>>()
+        for (p in seen) taken += RectF(p.x - 11 * d, p.y - 11 * d, p.x + 11 * d, p.y + 11 * d)
+        text.textSize = 13 * d
+        for (p in seen.sortedByDescending { it.s.name in main }) {
+            if (zoom < 7.2 && p.s.name !in main) continue; val w = text.measureText(p.s.name) + 4 * d; val o = (if (p.s.name == spot?.name) 19 else 12) * d
+            if (p.x + o + w < width && room(p.x + o, p.y - 9 * d, w, 18 * d)) names += Triple(p, p.x + o + 2 * d, Paint.Align.LEFT) else if (room(p.x - o - w, p.y - 9 * d, w, 18 * d)) names += Triple(p, p.x - o - 2 * d, Paint.Align.RIGHT)
+        }
+        val buoys = Store.buoys.map { it to Hit(sx(it.lon), sy(it.lat), Spot(it.name, it.lat, it.lon, it.id)) }.filter { (_, h) -> h.x > 0 && h.y > 0 && h.x < width && h.y < height && room(h.x - 7 * d, h.y - 7 * d, 14 * d, 14 * d) }
+
+        if (base != "chart") drawNames(g, dark)   // the chart has its own
+
+        val dir = when (layer) { "wave" -> "wvdir"; "cur" -> "cdir"; else -> "wdir" }; var step = .64; while (step / 360 * world > 52 * d) step /= 2
+        val s0 = max(S, latOf(cy + height / 2.0 / world)); val n0 = min(N, latOf(cy - height / 2.0 / world)); val w0 = max(W, lonOf(cx - width / 2.0 / world)); val e0 = min(E, lonOf(cx + width / 2.0 / world))
+        var j = ceil(s0 / (step * .85)).toInt()
+        while (j * step * .85 <= n0) { var i = ceil(w0 / step).toInt()
+            while (i * step <= e0) { val lat = j * step * .85; val lon = i * step + if (j and 1 == 1) step / 2 else 0.0; i++
+                if (lon > e0 || geo.onLand(lat, lon)) continue
+                val c = f.corners(lat, lon); val v = f.value(layer, n, c) ?: continue; val a = f.angle(dir, n, c) ?: continue; val x = sx(lon); val y = sy(lat); if (!room(x - 23 * d, y - 21 * d, 46 * d, 42 * d)) continue
+                arrow(g, x, y, if (layer == "cur") a else a + 180); write(g, r(v, if (layer == "cur") 1 else 0), x, y, 13f, Paint.Align.CENTER) }
+            j++ }
+        for ((_, h) in buoys) {
+            val p = Path().apply { moveTo(h.x, h.y - 7 * d); lineTo(h.x + 7 * d, h.y); lineTo(h.x, h.y + 7 * d); lineTo(h.x - 7 * d, h.y); close() }
+            fill.color = 0xFFFFC542.toInt(); g.drawPath(p, fill); line.color = ink; line.strokeWidth = 1.8f * d; g.drawPath(p, line); hits += h
+        }
+        for (p in seen) {
+            val l = levels[p.s.name] ?: NONE; fill.color = intArrayOf(0xFF5A6778.toInt(), 0xFF147A4B.toInt(), 0xFFFFC542.toInt(), 0xFFB3261E.toInt())[l]; g.drawCircle(p.x, p.y, 9 * d, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawCircle(p.x, p.y, 9 * d, line)
+            text.style = Paint.Style.FILL; text.textSize = 12 * d; text.textAlign = Paint.Align.CENTER; text.color = if (l == CARE) ink else Color.WHITE; g.drawText(MARKS[l], p.x, p.y - (text.ascent() + text.descent()) / 2, text); hits += p
+        }
+        for ((p, x, al) in names) write(g, p.s.name, x, p.y, 13f, al)
+        me?.let { fill.color = 0xFF1769E0.toInt(); val x = sx(it.lon); val y = sy(it.lat); g.drawCircle(x, y, 8 * d, fill); line.color = Color.WHITE; line.strokeWidth = 3 * d; g.drawCircle(x, y, 8 * d, line) }
+        spot?.let { val x = sx(it.lon); val y = sy(it.lat); line.color = Color.WHITE; line.strokeWidth = 5 * d; g.drawCircle(x, y, 15 * d, line); line.color = if (dark && base == "simple") 0xFF0B7A6F.toInt() else ink; line.strokeWidth = 2.5f * d; g.drawCircle(x, y, 15 * d, line) }
+    }
+    private val shape = Path()
+    /** The number sits in the middle, tail and head stick out on both sides. */
+    private fun arrow(g: Canvas, x: Float, y: Float, to: Double) {
+        val u = (sin(to * DEG) * d).toFloat(); val v = (-cos(to * DEG) * d).toFloat(); shape.rewind()
+        shape.moveTo(x - u * 21, y - v * 21); shape.lineTo(x - u * 10, y - v * 10); shape.moveTo(x + u * 10, y + v * 10); shape.lineTo(x + u * 19, y + v * 19)
+        shape.moveTo(x + u * 14 - v * 6, y + v * 14 + u * 6); shape.lineTo(x + u * 22, y + v * 22); shape.lineTo(x + u * 14 + v * 6, y + v * 14 - u * 6)
+        line.color = halo; line.strokeWidth = 5 * d; g.drawPath(shape, line); line.color = ink; line.strokeWidth = 2.4f * d; g.drawPath(shape, line)
+    }
+    private fun tap(x: Float, y: Float) {
+        val h = hits.minByOrNull { hypot(it.x - x, it.y - y) }?.takeIf { hypot(it.x - x, it.y - y) < 26 * d }; if (h != null) return onTap(h.s)
+        val lat = latOf(cy + (y - height / 2.0) / world); val lon = lonOf(cx + (x - width / 2.0) / world); onTap(Spot(spotName(lat, lon), lat, lon))
+    }
+}

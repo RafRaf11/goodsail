@@ -43,6 +43,9 @@ const field = el("canvas", { width: 1212, height: Math.round((1212 * (my(B.n) - 
 const small = el("canvas", { width: 404, height: Math.round(field.height / 3) });
 const over = el("canvas", { className: "over" });
 let map, land, ready = false;
+// Roads by kind (motorway, trunk, primary, secondary) and names by level. Same in the app's Sea.kt.
+const ROAD_FROM = [5, 6.5, 8.6, 10.2], ROAD_WIDE = [1.7, 1.5, 1.1, 0.8], NAME_FROM = [5, 8.3, 9.3, 9.8, 11.2, , , , , 8.8], NAME_SIZE = [14, 13, 12.5, 12, 11.5, , , , , 10.5];
+const roadColour = (k) => (isDark() ? ["#A97B3F", "#8C6B40", "#4F6785", "#40546E"] : ["#D08A3C", "#D6A35F", "#B3A88F", "#C3BAA5"])[k], lakeColour = () => (isDark() ? "#0F2036" : "#BFD6E6");
 const seaColour = () => (isDark() ? "#0F2036" : "#CFE0EC"), landColour = () => (isDark() ? "#1D2B3D" : "#E9E4D8"), coast = () => (isDark() ? "#6F8AA8" : "#6B6658");
 
 function makeMap() {
@@ -56,7 +59,7 @@ function makeMap() {
         chartfine: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 13, maxzoom: 17, bounds: [-121.1, 32.2, -116.95, 34.8] },
         photo: { type: "raster", tiles: ["https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 16, attribution: "Imagery: USGS" },
         field: { type: "canvas", canvas: field, animate: false, coordinates: [[B.w, B.n], [B.e, B.n], [B.e, B.s], [B.w, B.s]] },
-        land: { type: "geojson", data: S.geo.land }, zones: { type: "geojson", data: S.geo.zones },
+        land: { type: "geojson", data: S.geo.land, tolerance: 0.2 }, detail: { type: "geojson", data: S.detail, tolerance: 0.3 }, zones: { type: "geojson", data: S.geo.zones },
       },
       layers: [
         { id: "bg", type: "background", paint: { "background-color": seaColour() } },
@@ -64,6 +67,8 @@ function makeMap() {
         { id: "chart", type: "raster", source: "chart", layout: { visibility: "none" }, paint: { "raster-fade-duration": 0 } },
         { id: "chartfine", type: "raster", source: "chartfine", minzoom: 11.5, layout: { visibility: "none" } },
         { id: "land", type: "fill", source: "land", paint: { "fill-color": landColour() } },
+        { id: "lakes", type: "fill", source: "detail", filter: ["==", ["get", "k"], 4], paint: { "fill-color": lakeColour() } },
+        ...[3, 2, 1, 0].map((k) => ({ id: "road" + k, type: "line", source: "detail", minzoom: ROAD_FROM[k], filter: ["==", ["get", "k"], k], layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": roadColour(k), "line-width": ["interpolate", ["linear"], ["zoom"], 8, ROAD_WIDE[k], 14, ROAD_WIDE[k] * 2.3] } })),
         { id: "field", type: "raster", source: "field", paint: { "raster-fade-duration": 0, "raster-opacity": 0.85 } },
         { id: "coast", type: "line", source: "land", paint: { "line-color": coast(), "line-width": 1 } },
       ],
@@ -83,7 +88,8 @@ function restyle() {
   map.setPaintProperty("bg", "background-color", seaColour());
   map.setPaintProperty("land", "fill-color", landColour());
   map.setPaintProperty("coast", "line-color", coast());
-  show("chart", S.base === "chart"); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); show("land", S.base === "simple"); show("coast", S.base === "simple");
+  show("chart", S.base === "chart"); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); show("land", S.base === "simple"); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
+  for (let k = 0; k < 4; k++) { show("road" + k, S.base === "simple"); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
   map.setPaintProperty("field", "raster-opacity", S.base === "simple" ? 0.85 : S.base === "chart" ? 0.38 : 0.5);
 }
 const px = (lon) => ((lon - B.w) / (B.e - B.w)) * field.width, py = (lat) => ((my(B.n) - my(lat)) / (my(B.n) - my(B.s))) * field.height;
@@ -144,6 +150,16 @@ function drawOver() {
   }
   const buoys = (S.obs?.stations ?? []).map((s) => ({ s, q: map.project([s.lon, s.lat]) })).filter(({ q }) => q.x > 0 && q.y > 0 && q.x < W && q.y < H && free(q.x - 7, q.y - 7, 14, 14));
 
+  // Cities and road numbers on land; the closer, the more. The chart has its own.
+  if (S.base !== "chart") for (const [name, lat, lon, level] of S.names) {
+    if (zoom < NAME_FROM[level]) continue;
+    const q = map.project([lon, lat]); if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue;
+    g.font = `600 ${NAME_SIZE[level]}px system-ui,sans-serif`; const w = g.measureText(name).width + 8; if (!free(q.x - w / 2, q.y - 9, w, 18)) continue;
+    g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+    if (level === 9) { g.beginPath(); g.roundRect(q.x - w / 2, q.y - 8, w, 16, 4); g.fillStyle = night ? "#3A4C66" : "#fff"; g.fill(); g.strokeStyle = night ? "#C79A55" : "#A8702A"; g.lineWidth = 1; g.stroke(); }
+    else { g.strokeStyle = night ? "#1D2B3D" : "#F6F3EC"; g.lineWidth = 3; g.strokeText(name, q.x, q.y); }
+    g.fillStyle = night ? "#C9D5E4" : "#3C3A33"; g.fillText(name, q.x, q.y + 0.5);
+  }
   const [, , dirName] = LAYERS.find((l) => l[0] === S.layer), sc = SCALES[S.layer], a = map.unproject([W / 2, H / 2]);
   const perDeg = Math.abs(map.project([a.lng + 0.1, a.lat]).x - map.project([a.lng, a.lat]).x) * 10;
   let step = 0.64; while (step * perDeg > 52) step /= 2; // finer than needed, free() thins them out
@@ -430,6 +446,6 @@ addEventListener("resize", () => { if (S.fc) { strip(); sheet(); } });
 addEventListener("online", update);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.fc) { all(); if (Date.now() - (S.obs ? Date.parse(S.obs.made) : 0) > 15 * 6e4) update(); } });
 setInterval(() => { if (!document.hidden) { ageLine(); if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);
-const [geo, depth] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null)]);
-S.geo = geo; if (depth) S.depth = new C.Depth(depth);
+const [geo, roads, names, depth] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("roads.bin").then((r) => r.arrayBuffer()), fetch("names.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null)]);
+S.geo = geo; S.detail = C.shapes(roads); S.names = names.filter((n) => !C.PLACES.some((p) => p.name === n[0])); if (depth) S.depth = new C.Depth(depth);
 landPath(); await saved(); makeMap(); all(); update();

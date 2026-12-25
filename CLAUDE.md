@@ -15,3 +15,8 @@ Read PLAN.md for what's done and what the owner chose.
 - **Tools:** `check_buoys.py` compares forecast and buoys; `build_map.py` coast (Overpass) + zones; `build_depth.py` from NOAA's `DEM_global_mosaic` exportImage, 808x490, F32, box -121.02,32.3,-116.98,34.75.
 - Browser tests run in `mcr.microsoft.com/playwright:v1.60.0-noble` on prod-docker (libraries are missing on the dev machine).
 - Colours follow Nightline. Position, home spot and limits never leave the device. No addresses in the repo.
+- **Android app** (`android/`, package de.rafael.goodsail): plain views, no map library, `Sea.kt` draws everything. `Core.kt` has the same rules as `core.js`, with the same test cases: change both together. Road and name levels are in `Sea.kt` and `app.js`: same there.
+- Its assets are copies: `map.json`, `roads.bin`, `names.json`, `depth.bin` from `server/static/`, and `chart.bin` (`tools/pack_chart.py`, from the server's chart tiles).
+- **Shoreline, roads, cities:** `tools/build_map.py` and `tools/build_detail.py` (OpenStreetMap, need shapely: run in python:3.13-slim on prod-docker).
+- **Alerts:** `AlertJob` about once an hour, only with a home spot. A warning counts as known by its kind and end, a good window by its day.
+- **Build:** `cd android; JAVA_HOME=~/tools/jdk17 ANDROID_HOME=~/tools/android-sdk ./gradlew testDebugUnitTest assembleDebug`. Every version: GitHub release with the APK. Pictures of the screens: `-Pshots`, needs JDK 21 and the five api files in `src/shots/data`; draw twice, tiles are only asked for while drawing.
