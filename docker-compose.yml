@@ -1,0 +1,21 @@
+# Goodsail on prod-docker, /opt/goodsail. Prepared data: /opt/goodsail/data (everything in it can be fetched again).
+x-common: &common
+  build: server
+  image: goodsail
+  restart: unless-stopped
+  mem_limit: 1g
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+services:
+  web:
+    <<: *common
+    ports: ["8111:8111"]
+    volumes: ["./data:/data:ro"]
+    healthcheck: {test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8111/api/health',timeout=4)"], interval: 60s, timeout: 6s}
+  ingest:
+    <<: *common
+    command: ["python", "-u", "ingest.py"]
+    volumes: ["./data:/data"]
+    cpus: 2

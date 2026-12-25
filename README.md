@@ -1,0 +1,12 @@
+# Goodsail
+
+Is it good to sail? Wind, gusts, waves, currents, tides, buoys and official warnings for Southern California
+(Point Conception to the Mexican border), with a rating for a keelboat. Works offline with the last 3-day forecast.
+
+Live: https://sail.rmanhart.org. All data comes free from NOAA. For planning, not for navigation.
+
+- `server/`: data fetcher, web server and the website
+- `deploy/deploy.sh`: puts it on the home server
+- `tests/`: `node --test tests/core.test.mjs`
+
+Coastline © OpenStreetMap contributors (ODbL). Map drawing: MapLibre GL JS (licence in `server/static/vendor`).

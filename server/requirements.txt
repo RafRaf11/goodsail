@@ -1,0 +1,5 @@
+eccodes
+numpy
+scipy
+pillow
+shapely
