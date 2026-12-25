@@ -33,5 +33,5 @@ class CoreTest {
         val o = clip(doubleArrayOf(-5.0, -5.0, 15.0, -5.0, 15.0, 15.0, -5.0, 15.0), 8, 0.0, 0.0, 10.0, 10.0); assertEquals(8, o.size); assertTrue(o.all { it == 0.0 || it == 10.0 }); assertEquals(0, clip(doubleArrayOf(20.0, 20.0, 30.0, 20.0, 30.0, 30.0), 6, 0.0, 0.0, 10.0, 10.0).size)
     }
     @Test fun alertsOnlyOnce() { val (n, k) = Alerts.fresh(setOf("a", "b"), setOf("b", "c")); assertEquals(setOf("a"), n); assertEquals(setOf("a", "b"), k) }
-    @Test fun roads() { val s = shapes(java.io.File("src/main/assets/roads.bin").readBytes()); assertTrue(s.size > 10000); assertTrue(s.all { it.kind in 0..4 && it.x0 > mx(-122.5) && it.x1 < mx(-115.0) && it.y0 > my(36.5) && it.y1 < my(31.0) }) }
+    @Test fun roads() { val s = shapes(java.io.File("src/main/assets/roads.bin").readBytes()); assertTrue(s.size > 10000); assertTrue(s.all { it.kind in listOf(0, 1, 2, 3, 4, 6) && it.x0 > mx(-180.0) && it.x1 < mx(-34.0) && it.y0 > my(77.0) && it.y1 < my(-26.0) }) }
 }

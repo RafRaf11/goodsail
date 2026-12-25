@@ -169,11 +169,18 @@ fun lonOf(x: Double) = x * 360 - 180
 fun latOf(y: Double) = atan(sinh(PI * (1 - 2 * y))) / DEG
 const val W = -121.02; const val E = -116.98; const val S = 32.3; const val N = 34.74
 
-/** A line or area in world units: 0 motorway, 1 trunk, 2 primary, 3 secondary road, 4 lake, 5 land. */
+/** A line or area in world units: 0 motorway, 1 trunk, 2 primary, 3 secondary road, 4 lake, 5 land, 6 country border. */
 class Shape(val kind: Int, val p: DoubleArray) {
     var x0 = 9.0; var y0 = 9.0; var x1 = -9.0; var y1 = -9.0
     init { for (i in 0 until p.size / 2) { x0 = min(x0, p[2 * i]); x1 = max(x1, p[2 * i]); y0 = min(y0, p[2 * i + 1]); y1 = max(y1, p[2 * i + 1]) } }
 }
+/** The same line with fewer points, for a map seen from far away. Null when too little is left. */
+fun Shape.thin(gap: Double): Shape? {
+    val o = DoubleArray(p.size); var n = 0; val last = p.size / 2 - 1
+    for (i in 0..last) if (i == 0 || i == last || abs(p[2 * i] - o[n - 2]) + abs(p[2 * i + 1] - o[n - 1]) >= gap) { o[n++] = p[2 * i]; o[n++] = p[2 * i + 1] }
+    return if (n < (if (kind in 4..5) 6 else 4)) null else Shape(kind, o.copyOf(n))
+}
+fun inArea(lat: Double, lon: Double) = lat in S..N && lon in W..E
 class Name(val name: String, val x: Double, val y: Double, val level: Int)
 /** Reads roads.bin, see tools/build_detail.py. */
 fun shapes(b: ByteArray): List<Shape> {

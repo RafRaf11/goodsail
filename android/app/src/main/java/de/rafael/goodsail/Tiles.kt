@@ -24,6 +24,8 @@ class Tiles(private val c: Context, private val ready: () -> Unit) {
     private val chart: ByteBuffer by lazy { ByteBuffer.wrap(c.assets.open("chart.bin").use { it.readBytes() }).order(ByteOrder.LITTLE_ENDIAN) }  // 6 MB, only when the chart is shown
     private val index: Map<Int, Int> by lazy { HashMap<Int, Int>().apply { for (i in 0 until chart.getInt(0)) { val o = 4 + 13 * i; put(key(chart.get(o).toInt(), chart.getShort(o + 1).toInt() and 65535, chart.getShort(o + 3).toInt() and 65535), o + 5) } } }
     private fun key(z: Int, x: Int, y: Int) = (z shl 24) or (x shl 12) or y   // enough up to zoom 12
+    /** Is this picture in the app itself? */
+    fun has(z: Int, x: Int, y: Int) = index.containsKey(key(z, x, y))
     private val dir = File(c.cacheDir, "tiles").apply { mkdirs() }
 
     fun get(kind: String, z: Int, x: Int, y: Int, ask: Boolean = true): Bitmap? {
@@ -35,7 +37,7 @@ class Tiles(private val c: Context, private val ready: () -> Unit) {
         return null
     }
     private fun load(kind: String, k: String, z: Int, x: Int, y: Int): Bitmap? {
-        if (kind == "chart" && z <= 12) { val o = index[key(z, x, y)] ?: return null; val b = ByteArray(chart.getInt(o + 4)); chart.duplicate().apply { position(chart.getInt(o)); get(b) }; return BitmapFactory.decodeByteArray(b, 0, b.size) }
+        if (kind == "chart" && z <= 12) index[key(z, x, y)]?.let { o -> val b = ByteArray(chart.getInt(o + 4)); chart.duplicate().apply { position(chart.getInt(o)); get(b) }; return BitmapFactory.decodeByteArray(b, 0, b.size) }
         val f = File(dir, k)
         if (f.exists()) BitmapFactory.decodeFile(f.path)?.let { f.setLastModified(System.currentTimeMillis()); return it }
         // NOAA's zoom counts from 2.

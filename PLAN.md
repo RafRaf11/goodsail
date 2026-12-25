@@ -1,6 +1,6 @@
 # Plan (interview 2026-12-25)
 
-Area: all of Southern California. Boat: keelboat. Platforms: Android phone and website. Both units everywhere (kn and km/h, ft and m).
+Area: all of Southern California (forecast); since 0.3.0 the map itself goes from Canada to the south of Mexico. Boat: keelboat. Platforms: Android phone and website. Both units everywhere (kn and km/h, ft and m).
 Wind as arrows plus colours. 3 days offline. Limits "normal": bad from 22 kn wind, 28 kn gusts, 7 ft waves; can be changed.
 
 1. [x] Server and data

@@ -145,7 +145,7 @@ class MainActivity : Activity() {
     }
     private fun levels() { val l = limits; sea.levels = PLACES.associate { it.name to if (expired()) NONE else Store.rating(this, it, time, l).level } }
     private fun show() {
-        val s = spot ?: return; place.text = "${s.name} ▾"; val h = Prefs.home(this); val isHome = h != null && h.lat == s.lat && h.lon == s.lon; star.setImageResource(if (isHome) R.drawable.ic_home_full else R.drawable.ic_home); star.setColorFilter(if (isHome) Palette.teal else Palette.ink); star.contentDescription = if (isHome) "This is your home spot" else "Set as home spot"
+        val s = spot ?: return; place.text = "${s.name} ▾"; val h = Prefs.home(this); val isHome = h != null && h.lat == s.lat && h.lon == s.lon; star.setImageResource(if (isHome) R.drawable.ic_home_full else R.drawable.ic_home); star.setColorFilter(if (isHome) Palette.teal else Palette.ink); star.visibility = if (inArea(s.lat, s.lon)) View.VISIBLE else View.INVISIBLE; star.contentDescription = if (isHome) "This is your home spot" else "Set as home spot"
         if (Store.fc == null) { sea.spot = s; sea.invalidate(); return }
         hours = Store.hours(this, s, limits); strip.hours = hours; setTime(time, false)
     }
@@ -156,7 +156,7 @@ class MainActivity : Activity() {
     private fun moment() {
         val s = spot ?: return; val f = Store.fc ?: return; val r = Store.rating(this, s, time, limits); val v = f.at(f.hour(time), s.lat, s.lon); var l = r.level
         if (expired()) { l = BAD; badge.text = "Forecast is over"; why.text = "The saved forecast has ended. Update as soon as you have a connection." }
-        else { badge.text = "${MARKS[l]} ${WORDS[l]}"; why.text = if (l == NONE && v.wave == null) (if (geo.onLand(s.lat, s.lon)) "This spot is on land. Tap the water." else "There is no wave forecast here, so no rating.") else r.sentence }
+        else { badge.text = "${MARKS[l]} ${WORDS[l]}"; why.text = if (!inArea(s.lat, s.lon)) "Outside the forecast area, which is Southern California (the dashed box)." else if (l == NONE && v.wave == null) (if (geo.onLand(s.lat, s.lon)) "This spot is on land. Tap the water." else "There is no wave forecast here, so no rating.") else r.sentence }
         badge.setTextColor(levelColour(l)); badge.background = round(Palette.card, 12).apply { setStroke(dp(2), levelColour(l)) }
         nowButton.visibility = if (time == Store.first()) View.GONE else View.VISIBLE; whenText.text = "${dayText(time)}, ${clock(time)}${if (time == Store.first() && !expired()) " (now)" else ""}"; if (Build.VERSION.SDK_INT >= 30) strip.stateDescription = "${whenText.text}: ${badge.text}"
     }
@@ -166,7 +166,7 @@ class MainActivity : Activity() {
     private fun grid(k: List<View>) { val n = 2; for (i in k.indices step n) rest.addView(LinearLayout(this).apply { isBaselineAligned = false; for (j in 0 until n) addView(k.getOrNull(i + j) ?: View(context), LinearLayout.LayoutParams(0, -1, 1f).apply { if (j > 0) marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }) }
     private fun from(d: Double?, w: String = "from") = if (d == null) "" else "$w ${sector(d)} (${d.roundToInt()}°)"
     private fun details() {
-        val s = spot ?: return; val f = Store.fc ?: return; if (!open) return; val y = body.scrollY; rest.removeAllViews(); val v = f.at(f.hour(time), s.lat, s.lon); val warn = Store.warningsAt(this, s)
+        val s = spot ?: return; val f = Store.fc ?: return; if (!open) return; val y = body.scrollY; rest.removeAllViews(); if (!inArea(s.lat, s.lon)) return rest.addView(note("There are no wind, wave, tide or warning data here. Tap a spot inside the dashed box.")); val v = f.at(f.hour(time), s.lat, s.lon); val warn = Store.warningsAt(this, s)
         if (warn.isNotEmpty()) { rest.addView(title("Official warnings")); for (w in warn) { val more = note(w.text, Palette.ink).apply { visibility = View.GONE }
             rest.addView(cardBox(tv(w.event, 16f, true, levelColour(w.level)), note("${dayText(w.from)} ${clock(w.from)} to ${dayText(w.to)} ${clock(w.to)} · tap for the text"), more).apply { isClickable = true; isFocusable = true; setOnClickListener { more.visibility = if (more.visibility == View.GONE) View.VISIBLE else View.GONE } }) } }
         if (Store.warnings == null || now - Store.warningsMade > 6 * HOUR) rest.addView(note(if (Store.warnings == null) "Official warnings aren't loaded yet." else "Warnings were last checked ${age(now - Store.warningsMade)}. There may be new ones.", Palette.red))
@@ -195,7 +195,7 @@ class MainActivity : Activity() {
     private val listener = object : LocationListener { override fun onLocationChanged(l: Location) = position(l); @Deprecated("") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}; override fun onProviderEnabled(p: String) {}; override fun onProviderDisabled(p: String) {} }
     private fun position(l: Location) {
         val s = Spot("My position", l.latitude, l.longitude); sea.me = s; sea.invalidate()
-        if (follow) { follow = false; if (l.latitude in S..N && l.longitude in W..E) { sea.go(s); choose(s) } else Toast.makeText(this, "You are outside the area of the map (Southern California).", Toast.LENGTH_LONG).show() }
+        if (follow) { follow = false; sea.go(s); choose(s); if (!inArea(s.lat, s.lon)) Toast.makeText(this, "You are outside the forecast area (the dashed box).", Toast.LENGTH_LONG).show() }
         else if (spot?.name == "My position" && miles(spot!!.lat, spot!!.lon, s.lat, s.lon) > .1) choose(s)
     }
     private fun granted() = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED

@@ -44,17 +44,19 @@ const small = el("canvas", { width: 404, height: Math.round(field.height / 3) })
 const over = el("canvas", { className: "over" });
 let map, land, ready = false;
 // Roads by kind (motorway, trunk, primary, secondary) and names by level. Same in the app's Sea.kt.
-const ROAD_FROM = [5, 6.5, 8.6, 10.2], ROAD_WIDE = [1.7, 1.5, 1.1, 0.8], NAME_FROM = [5, 8.3, 9.3, 9.8, 11.2, , , , , 8.8], NAME_SIZE = [14, 13, 12.5, 12, 11.5, , , , , 10.5];
+const ROAD_FROM = [5, 6.5, 8.6, 10.2], ROAD_WIDE = [1.7, 1.5, 1.1, 0.8], NAME_FROM = [5, 8.3, 9.3, 9.8, 11.2, 2, 4.6, 6.2, , 8.8], NAME_SIZE = [14, 13, 12.5, 12, 11.5, 13, 12.5, 12, , 10.5];
 const roadColour = (k) => (isDark() ? ["#A97B3F", "#8C6B40", "#4F6785", "#40546E"] : ["#D08A3C", "#D6A35F", "#B3A88F", "#C3BAA5"])[k], lakeColour = () => (isDark() ? "#0F2036" : "#BFD6E6");
-const seaColour = () => (isDark() ? "#0F2036" : "#CFE0EC"), landColour = () => (isDark() ? "#1D2B3D" : "#E9E4D8"), coast = () => (isDark() ? "#6F8AA8" : "#6B6658");
+const borderColour = () => (isDark() ? "#8E9DB2" : "#8A8272"), seaColour = () => (isDark() ? "#0F2036" : "#CFE0EC"), landColour = () => (isDark() ? "#1D2B3D" : "#E9E4D8"), coast = () => (isDark() ? "#6F8AA8" : "#6B6658");
 
+// From Canada to the south of Mexico; the forecast covers the marked part of it.
+const least = () => Math.max(2.6, Math.log2(innerWidth / 112)), FAR = 4.6; // further out than FAR, only the marked area is shown and not what is in it
 function makeMap() {
-  const wide = innerWidth >= 900;
   map = new maplibregl.Map({
-    container: "map", attributionControl: { compact: true, customAttribution: "NOAA · © OpenStreetMap contributors" }, transformRequest: (url) => ({ url: url.replace(/\/tile\/z(\d+)\//, (_, z) => `/tile/${z - 2}/`) }), dragRotate: false, pitchWithRotate: false, touchPitch: false, minZoom: 5.5, maxZoom: 15,
-    maxBounds: [[-124, 30.6], [-114, 36.4]], bounds: [[-120.9, 32.4], [-117, 34.6]], fitBoundsOptions: { padding: wide ? { left: 420, top: 20, right: 90, bottom: 20 } : { top: 96, bottom: 180, left: 4, right: 4 } },
+    container: "map", attributionControl: { compact: true, customAttribution: "NOAA · © OpenStreetMap contributors" }, transformRequest: (url) => ({ url: url.replace(/\/tile\/z(\d+)\//, (_, z) => `/tile/${z - 2}/`) }), dragRotate: false, pitchWithRotate: false, touchPitch: false, minZoom: least(), maxZoom: 15,
+    maxBounds: [[-170, -12], [-50, 68]], bounds: [[-120.9, 32.4], [-117, 34.6]], fitBoundsOptions: { padding: room() },
     style: {
       version: 8, sources: {
+        chartwide: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 3, maxzoom: 17 },
         chart: { type: "raster", tiles: [location.origin + "/chart/{z}/{x}/{y}.webp"], tileSize: 256, minzoom: 6, maxzoom: 12, bounds: [-121.1, 32.2, -116.95, 34.8], attribution: "Chart: NOAA ENC, not for navigation" },
         chartfine: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 13, maxzoom: 17, bounds: [-121.1, 32.2, -116.95, 34.8] },
         photo: { type: "raster", tiles: ["https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 16, attribution: "Imagery: USGS" },
@@ -63,12 +65,14 @@ function makeMap() {
       },
       layers: [
         { id: "bg", type: "background", paint: { "background-color": seaColour() } },
+        { id: "land", type: "fill", source: "land", paint: { "fill-color": landColour() } }, // also under the pictures: they don't reach everywhere
         { id: "photo", type: "raster", source: "photo", layout: { visibility: "none" } },
+        { id: "chartwide", type: "raster", source: "chartwide", layout: { visibility: "none" } },
         { id: "chart", type: "raster", source: "chart", layout: { visibility: "none" }, paint: { "raster-fade-duration": 0 } },
         { id: "chartfine", type: "raster", source: "chartfine", minzoom: 11.5, layout: { visibility: "none" } },
-        { id: "land", type: "fill", source: "land", paint: { "fill-color": landColour() } },
         { id: "lakes", type: "fill", source: "detail", filter: ["==", ["get", "k"], 4], paint: { "fill-color": lakeColour() } },
         ...[3, 2, 1, 0].map((k) => ({ id: "road" + k, type: "line", source: "detail", minzoom: ROAD_FROM[k], filter: ["==", ["get", "k"], k], layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": roadColour(k), "line-width": ["interpolate", ["linear"], ["zoom"], 8, ROAD_WIDE[k], 14, ROAD_WIDE[k] * 2.3] } })),
+        { id: "border", type: "line", source: "detail", filter: ["==", ["get", "k"], 6], paint: { "line-color": borderColour(), "line-width": 1.4 } },
         { id: "field", type: "raster", source: "field", paint: { "raster-fade-duration": 0, "raster-opacity": 0.85 } },
         { id: "coast", type: "line", source: "land", paint: { "line-color": coast(), "line-width": 1 } },
       ],
@@ -88,10 +92,11 @@ function restyle() {
   map.setPaintProperty("bg", "background-color", seaColour());
   map.setPaintProperty("land", "fill-color", landColour());
   map.setPaintProperty("coast", "line-color", coast());
-  show("chart", S.base === "chart"); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); show("land", S.base === "simple"); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
+  show("chart", S.base === "chart"); show("chartwide", S.base === "chart"); show("border", S.base === "simple"); map.setPaintProperty("border", "line-color", borderColour()); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
   for (let k = 0; k < 4; k++) { show("road" + k, S.base === "simple"); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
   map.setPaintProperty("field", "raster-opacity", S.base === "simple" ? 0.85 : S.base === "chart" ? 0.38 : 0.5);
 }
+const room = () => (innerWidth >= 900 ? { left: 420, top: 20, right: 90, bottom: 20 } : { top: 96, bottom: 180, left: 4, right: 4 }), inArea = (lat, lon) => lat >= B.s && lat <= B.n && lon >= B.w && lon <= B.e;
 const px = (lon) => ((lon - B.w) / (B.e - B.w)) * field.width, py = (lat) => ((my(B.n) - my(lat)) / (my(B.n) - my(B.s))) * field.height;
 function landPath() {
   land = new Path2D();
@@ -132,13 +137,18 @@ function drawOver() {
   const r = devicePixelRatio || 1, W = map.getContainer().clientWidth, H = map.getContainer().clientHeight;
   if (over.width !== Math.round(W * r) || over.height !== Math.round(H * r)) { over.width = Math.round(W * r); over.height = Math.round(H * r); }
   const g = over.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); hits = [];
+  const e0 = map.project([B.w, B.n]), e1 = map.project([B.e, B.s]), far = map.getZoom() < FAR, bright = isDark() && S.base === "simple" ? "#4FD1C5" : "#0B7A6F";
+  if (S.base !== "simple") { g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 4; g.strokeRect(e0.x, e0.y, e1.x - e0.x, e1.y - e0.y); }
+  g.strokeStyle = bright; g.lineWidth = 2; g.setLineDash([7, 5]); g.strokeRect(e0.x, e0.y, e1.x - e0.x, e1.y - e0.y); g.setLineDash([]);
   if (!S.fc) return;
   const n = S.fc.hour(S.t), night = isDark() && S.base === "simple", labels = [], ink = "#0B1626", halo = "rgba(255,255,255,.9)";
   const free = (x, y, w, h) => { if (labels.some((b) => x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1])) return false; labels.push([x, y, x + w, y + h]); return true; };
   const text = (s, x, y, size, align = "center", weight = 600) => { g.font = `${weight} ${size}px system-ui,sans-serif`; g.textAlign = align; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = halo; g.strokeText(s, x, y); g.fillStyle = ink; g.fillText(s, x, y); };
 
+  if (map.getZoom() < 6.4) { const x = (e0.x + e1.x) / 2; text("Forecast area", x, e0.y - 11, 12.5); labels.push([x - 46, e0.y - 21, x + 46, e0.y]); }
+  if (far) labels.push([e0.x, e0.y, e1.x, e1.y]);
   // Places first: their names keep the arrows away.
-  const spots = C.PLACES.map((p) => ({ p, q: map.project([p.lon, p.lat]) })).filter(({ q }) => q.x > -20 && q.y > -20 && q.x < W + 20 && q.y < H + 20);
+  const spots = (far ? [] : C.PLACES).map((p) => ({ p, q: map.project([p.lon, p.lat]) })).filter(({ q }) => q.x > -20 && q.y > -20 && q.x < W + 20 && q.y < H + 20);
   const zoom = map.getZoom(), big = new Set(["Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"]);
   for (const { p, q } of spots) labels.push([q.x - 11, q.y - 11, q.x + 11, q.y + 11]);
   const names = [];
@@ -148,11 +158,11 @@ function drawOver() {
     if (q.x + o + w < W && free(q.x + o, q.y - 9, w, 18)) names.push([p.name, q.x + o + 2, q.y, "left"]);
     else if (free(q.x - o - w, q.y - 9, w, 18)) names.push([p.name, q.x - o - 2, q.y, "right"]);
   }
-  const buoys = (S.obs?.stations ?? []).map((s) => ({ s, q: map.project([s.lon, s.lat]) })).filter(({ q }) => q.x > 0 && q.y > 0 && q.x < W && q.y < H && free(q.x - 7, q.y - 7, 14, 14));
+  const buoys = (far ? [] : S.obs?.stations ?? []).map((s) => ({ s, q: map.project([s.lon, s.lat]) })).filter(({ q }) => q.x > 0 && q.y > 0 && q.x < W && q.y < H && free(q.x - 7, q.y - 7, 14, 14));
 
-  // Cities and road numbers on land; the closer, the more. The chart has its own.
-  if (S.base !== "chart") for (const [name, lat, lon, level] of S.names) {
-    if (zoom < NAME_FROM[level]) continue;
+  // Cities and road numbers on land; the closer, the more. The chart has its own, up to the Mexican border.
+  for (const [name, lat, lon, level] of S.names) {
+    if (zoom < NAME_FROM[level] || (S.base === "chart" && lat > B.s)) continue;
     const q = map.project([lon, lat]); if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue;
     g.font = `600 ${NAME_SIZE[level]}px system-ui,sans-serif`; const w = g.measureText(name).width + 8; if (!free(q.x - w / 2, q.y - 9, w, 18)) continue;
     g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
@@ -164,7 +174,7 @@ function drawOver() {
   const perDeg = Math.abs(map.project([a.lng + 0.1, a.lat]).x - map.project([a.lng, a.lat]).x) * 10;
   let step = 0.64; while (step * perDeg > 52) step /= 2; // finer than needed, free() thins them out
   const bb = map.getBounds(), y0 = Math.max(B.s, bb.getSouth()), y1 = Math.min(B.n, bb.getNorth()), x0 = Math.max(B.w, bb.getWest()), x1 = Math.min(B.e, bb.getEast());
-  for (let j = Math.ceil(y0 / (step * 0.85)); j * step * 0.85 <= y1; j++) for (let i = Math.ceil(x0 / step); i * step <= x1; i++) {
+  if (!far) for (let j = Math.ceil(y0 / (step * 0.85)); j * step * 0.85 <= y1; j++) for (let i = Math.ceil(x0 / step); i * step <= x1; i++) {
     const lat = j * step * 0.85, lon = i * step + (j % 2 ? step / 2 : 0);
     if (lon > x1 || onLand(lat, lon)) continue;
     const c = S.fc.corners(lat, lon), v = S.fc.value(S.layer, n, c), d = S.fc.angle(dirName, n, c);
@@ -189,9 +199,11 @@ function drawOver() {
   }
   for (const [s, x, y, al] of names) text(s, x, y, 13, al);
   if (S.me) { const q = map.project([S.me.lon, S.me.lat]); g.beginPath(); g.arc(q.x, q.y, 8, 0, 7); g.fillStyle = "#1769E0"; g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke(); }
-  if (S.spot) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
+  if (S.spot && !(far && inArea(S.spot.lat, S.spot.lon))) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
 }
 function tap(e) {
+  const l = e.lngLat;
+  if (map.getZoom() < FAR && l.lng > B.w - 0.5 && l.lng < B.e + 0.5 && l.lat > B.s - 0.5 && l.lat < B.n + 1) return map.fitBounds([[-120.9, 32.4], [-117, 34.6]], { padding: room() }); // from far away the area is a button
   const h = hits.map((h) => ({ ...h, d: Math.hypot(h.x - e.point.x, h.y - e.point.y) })).filter((h) => h.d < 24).sort((a, b) => a.d - b.d)[0];
   if (h?.place) S.spot = h.place;
   else if (h?.buoy) S.spot = { name: h.buoy.name, lat: h.buoy.lat, lon: h.buoy.lon, buoy: h.buoy.id };
@@ -227,7 +239,7 @@ function panel() {
   const p = S.spot; hours = hoursOf(p);
   $("#place").textContent = p.name;
   const home = store.get("home", null), isHome = home && home.lat === p.lat && home.lon === p.lon;
-  $("#startext").textContent = isHome ? "Home spot ✓" : "Set as home spot"; $("#star").setAttribute("aria-label", isHome ? "This is your home spot" : "Set as home spot"); $("#star").setAttribute("aria-pressed", !!isHome);
+  $("#startext").textContent = isHome ? "Home spot ✓" : "Set as home spot"; $("#star").setAttribute("aria-label", isHome ? "This is your home spot" : "Set as home spot"); $("#star").setAttribute("aria-pressed", !!isHome); $("#star").style.visibility = inArea(p.lat, p.lon) ? "" : "hidden";
   const tm = $("#time"); tm.max = hours.length - 1; tm.value = Math.round((S.t - hours[0].t) / 36e5);
   strip(); moment(); rest();
 }
@@ -236,7 +248,7 @@ function moment() {
   if (expired()) { b.className = "l3"; b.textContent = "Forecast is over"; $("#why").textContent = "The saved forecast has ended. Update as soon as you have a connection."; }
   else {
     b.className = "l" + r.level; b.textContent = `${MARK[r.level]} ${WORD[r.level]}`;
-    $("#why").textContent = r.level === 0 && !sea ? (onLand(p.lat, p.lon) ? "This spot is on land. Tap the water." : "There is no wave forecast here, so no rating.") : r.why.join(", ").replace(/^./, (c) => c.toUpperCase());
+    $("#why").textContent = !inArea(p.lat, p.lon) ? "Outside the forecast area, which is Southern California (the dashed box)." : r.level === 0 && !sea ? (onLand(p.lat, p.lon) ? "This spot is on land. Tap the water." : "There is no wave forecast here, so no rating.") : r.why.join(", ").replace(/^./, (c) => c.toUpperCase());
   }
   const n = Math.round((S.t - first()) / 36e5); $("#now").classList.toggle("idle", n === 0);
   $("#when").textContent = `${C.dayText(S.t)}, ${C.timeText(S.t)}${n === 0 ? " (now)" : ""}`;
@@ -255,8 +267,10 @@ function strip() {
 }
 const card = (title, main, second, extra) => el("div", { className: "card" }, el("h4", { textContent: title }), el("strong", { textContent: main }), el("span", { textContent: second ?? "" }), el("small", { textContent: extra ?? "" }));
 const from = (d, w = "from") => (d == null ? "" : `${w} ${C.sector(d)} (${Math.round(d)}°)`);
+const OUTSIDE = "There are no wind, wave, tide or warning data here. Tap a spot inside the dashed box.";
 function rest() {
   const p = S.spot, v = S.fc.at(S.fc.hour(S.t), p.lat, p.lon), box = $("#rest"), y = box.scrollTop, out = [];
+  if (!inArea(p.lat, p.lon)) return box.replaceChildren(el("p", { className: "note", textContent: OUTSIDE }));
   const warn = warningsAt(p, null);
   if (warn.length) {
     out.push(el("h3", { textContent: "Official warnings" }));
@@ -443,12 +457,13 @@ $("#here").onclick = () => {
   if (!navigator.geolocation) return;
   navigator.geolocation.getCurrentPosition(({ coords: c }) => {
     S.me = { lat: c.latitude, lon: c.longitude };
-    if (c.latitude > B.s && c.latitude < B.n && c.longitude > B.w && c.longitude < B.e) { S.spot = { name: "My position", ...S.me }; map.easeTo({ center: [c.longitude, c.latitude], zoom: Math.max(9, map.getZoom()) }); panel(); }
-    else alert("You are outside the area of the map (Southern California).");
+    { S.spot = { name: "My position", ...S.me }; map.easeTo({ center: [c.longitude, c.latitude], zoom: Math.max(9, map.getZoom()) }); panel(); }
+    if (!inArea(c.latitude, c.longitude)) alert("You are outside the forecast area (the dashed box).");
     drawOver();
   }, () => alert("Your position isn't available. Allow location access in the browser and try again."), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
 };
-addEventListener("resize", () => { legend(); if (S.fc) { strip(); sheet(); } });
+addEventListener("resize", () => { map?.setMinZoom(least()); legend(); if (S.fc) { strip(); sheet(); } });
+new ResizeObserver(() => { if (S.fc && !$("#panel").classList.contains("open")) sheet(); }).observe($("#top"));
 addEventListener("online", update);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.fc) { all(); if (Date.now() - (S.obs ? Date.parse(S.obs.made) : 0) > 15 * 6e4) update(); } });
 setInterval(() => { if (!document.hidden) { ageLine(); if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);

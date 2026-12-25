@@ -29,11 +29,13 @@ class ShotsTest {
     private fun all(theme: String) {
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
         Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Prefs.home(c, PLACES[3]); Sea.zoom = 0.0
-        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); find(m.window.decorView, "Show more or less")!!.let { if (theme == "light") { it.performClick(); settle(10) } }; val root = m.window.decorView; assertTrue(Store.fc != null); shot(m, "$theme-1map")
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView; assertTrue(Store.fc != null); shot(m, "$theme-1map")
         fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
         val sea = sea(root)!!; Sea.zoom = 9.6; sea.go(PLACES[6]); settle(5); shot(m, "$theme-2la"); Sea.zoom = 11.6; sea.go(PLACES[11]); settle(5); shot(m, "$theme-3sandiego")
         sea.base = "chart"; settle(20); shot(m, "$theme-4chart"); Sea.zoom = 9.0; sea.go(PLACES[12]); settle(20); shot(m, "$theme-4chartfar"); sea.base = "photo"; settle(90); shot(m, "$theme-4photo"); sea.base = "simple"; find(root, "Show more or less")!!.performClick(); settle(20); shot(m, "$theme-5open"); find(root, "Show more or less")!!.performClick(); settle(20); fun strip(v: View): Strip? = if (v is Strip) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { strip(v.getChildAt(it)) } else null
         Sea.zoom = 8.2; sea.go(PLACES[12]); find(root, "Waves")!!.performClick(); m.runOnUiThread { root.findFocus() }; strip(root)!!.let { it.progress = 28 }; settle(10); shot(m, "$theme-7waves")
+        find(root, "Wind")!!.performClick(); Sea.zoom = 3.0; Sea.cx = mx(-112.0); Sea.cy = my(29.0); sea.fling(); settle(5); shot(m, "$theme-8far"); Sea.zoom = 6.0; Sea.cx = mx(-117.0); Sea.cy = my(31.0); sea.fling(); shot(m, "$theme-8mid"); Sea.zoom = 5.6; Sea.cx = mx(-123.0); Sea.cy = my(37.0); sea.base = "photo"; sea.fling(); shot(m, "$theme-8photo"); sea.base = "chart"; sea.fling(); shot(m, "$theme-8photochart")
+        Sea.zoom = 6.0; Sea.cx = mx(-110.0); Sea.cy = my(24.0); sea.fling(); sea.onTap(Spot("Off Cabo", 22.5, -110.0)); shot(m, "$theme-8photocabo"); sea.base = "simple"
         a.pause().stop().destroy(); val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); shot(q.get(), "$theme-6settings"); q.pause().stop().destroy(); s.stop(0)
     }
     @Test fun dark() = all("dark")

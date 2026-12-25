@@ -20,9 +20,10 @@ object Prefs {
     fun home(c: Context, s: Spot) = set(c, "home", JSONObject().put("name", s.name).put("lat", s.lat).put("lon", s.lon).toString())
 }
 
+private const val FAR_GAP = 8e-6   // about one dot of the screen at zoom 7.5
 /** What's in the app itself: coast, warning zones, depths. */
 class Geo(c: Context) {
-    val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val names: List<Name>
+    val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>
     private val dry = HashMap<Long, Boolean>(); private val zoneOf = HashMap<Long, List<String>>()
     init {
         fun ring(a: JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
@@ -33,6 +34,7 @@ class Geo(c: Context) {
         zones = features("zones").map { f -> val g = f.getJSONObject("geometry"); val k = g.getJSONArray("coordinates"); Zone(f.getJSONObject("properties").getString("id"), if (g.getString("type") == "Polygon") listOf(rings(k)) else List(k.length()) { rings(k.getJSONArray(it)) }) }
         coast = land.map { r -> Shape(5, DoubleArray(r.x.size * 2) { if (it % 2 == 0) mx(r.x[it / 2]) else my(r.y[it / 2]) }) }
         roads = shapes(c.assets.open("roads.bin").use { it.readBytes() })
+        coastFar = coast.mapNotNull { it.thin(FAR_GAP) }; roadsFar = roads.filter { it.kind != 2 && it.kind != 3 }.mapNotNull { it.thin(FAR_GAP) }
         val own = PLACES.map { it.name }; val a = JSONArray(c.assets.open("names.json").use { it.readBytes() }.decodeToString())
         names = List(a.length()) { i -> a.getJSONArray(i).let { Name(it.getString(0), mx(it.getDouble(2)), my(it.getDouble(1)), it.getInt(3)) } }.filter { it.name !in own }
         depth = Depth(c.assets.open("depth.bin").use { it.readBytes() })
