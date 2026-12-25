@@ -20,3 +20,4 @@ Read PLAN.md for what's done and what the owner chose.
 - **Shoreline, roads, cities:** `tools/build_map.py` and `tools/build_detail.py` (OpenStreetMap, need shapely: run in python:3.13-slim on prod-docker).
 - **Alerts:** `AlertJob` about once an hour, only with a home spot. A warning counts as known by its kind and end, a good window by its day.
 - **Build:** `cd android; JAVA_HOME=~/tools/jdk17 ANDROID_HOME=~/tools/android-sdk ./gradlew testDebugUnitTest assembleDebug`. Every version: GitHub release with the APK. Pictures of the screens: `-Pshots`, needs JDK 21 and the five api files in `src/shots/data`; draw twice, tiles are only asked for while drawing.
+- **Layout on phones** (owner's wish: show more of the map): one bar with the colour key under it, round buttons at the right, a low panel. Keep new controls out of the map; app and website phone view look the same.

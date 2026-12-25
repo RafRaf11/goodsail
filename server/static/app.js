@@ -52,7 +52,7 @@ function makeMap() {
   const wide = innerWidth >= 900;
   map = new maplibregl.Map({
     container: "map", attributionControl: { compact: true, customAttribution: "NOAA · © OpenStreetMap contributors" }, transformRequest: (url) => ({ url: url.replace(/\/tile\/z(\d+)\//, (_, z) => `/tile/${z - 2}/`) }), dragRotate: false, pitchWithRotate: false, touchPitch: false, minZoom: 5.5, maxZoom: 15,
-    maxBounds: [[-124, 30.6], [-114, 36.4]], bounds: [[-120.9, 32.4], [-117, 34.6]], fitBoundsOptions: { padding: wide ? { left: 420, top: 20, right: 90, bottom: 20 } : { top: 170, bottom: 240, left: 4, right: 4 } },
+    maxBounds: [[-124, 30.6], [-114, 36.4]], bounds: [[-120.9, 32.4], [-117, 34.6]], fitBoundsOptions: { padding: wide ? { left: 420, top: 20, right: 90, bottom: 20 } : { top: 96, bottom: 180, left: 4, right: 4 } },
     style: {
       version: 8, sources: {
         chart: { type: "raster", tiles: [location.origin + "/chart/{z}/{x}/{y}.webp"], tileSize: 256, minzoom: 6, maxzoom: 12, bounds: [-121.1, 32.2, -116.95, 34.8], attribution: "Chart: NOAA ENC, not for navigation" },
@@ -227,7 +227,7 @@ function panel() {
   const p = S.spot; hours = hoursOf(p);
   $("#place").textContent = p.name;
   const home = store.get("home", null), isHome = home && home.lat === p.lat && home.lon === p.lon;
-  $("#star").textContent = isHome ? "Home spot ✓" : "Set as home spot"; $("#star").setAttribute("aria-pressed", !!isHome);
+  $("#startext").textContent = isHome ? "Home spot ✓" : "Set as home spot"; $("#star").setAttribute("aria-label", isHome ? "This is your home spot" : "Set as home spot"); $("#star").setAttribute("aria-pressed", !!isHome);
   const tm = $("#time"); tm.max = hours.length - 1; tm.value = Math.round((S.t - hours[0].t) / 36e5);
   strip(); moment(); rest();
 }
@@ -238,7 +238,7 @@ function moment() {
     b.className = "l" + r.level; b.textContent = `${MARK[r.level]} ${WORD[r.level]}`;
     $("#why").textContent = r.level === 0 && !sea ? (onLand(p.lat, p.lon) ? "This spot is on land. Tap the water." : "There is no wave forecast here, so no rating.") : r.why.join(", ").replace(/^./, (c) => c.toUpperCase());
   }
-  const n = Math.round((S.t - first()) / 36e5);
+  const n = Math.round((S.t - first()) / 36e5); $("#now").classList.toggle("idle", n === 0);
   $("#when").textContent = `${C.dayText(S.t)}, ${C.timeText(S.t)}${n === 0 ? " (now)" : ""}`;
   $("#time").setAttribute("aria-valuetext", `${$("#when").textContent}: ${WORD[r.level]}`);
 }
@@ -314,6 +314,10 @@ function seg(box, items, key, done) {
 }
 function legend() {
   const s = SCALES[S.layer], d = s.d ?? 0;
+  if (innerWidth < 900) { // one flat line, each number at the left end of its colour
+    const cell = (a, c, b) => { const i = el("i"); if (c) i.style.background = c; return el("div", {}, el("span", { textContent: a }), i, el("span", { textContent: b })); };
+    return $("#legend").replaceChildren(cell(s.unit[0], "", s.unit[1]), ...s.steps.map(([v, c]) => cell(`${v}${v === s.steps.at(-1)[0] ? "+" : ""}`, c, (v * s.f).toFixed(d))));
+  }
   const g = el("div", {}, el("i"), el("span", { textContent: s.unit[0] }), el("span", { textContent: s.unit[1] }));
   for (const [v, c] of [...s.steps].reverse()) { const i = el("i"); i.style.background = c; g.append(i, el("span", { textContent: `${v}${v === s.steps.at(-1)[0] ? "+" : ""}` }), el("span", { textContent: (v * s.f).toFixed(d) })); }
   $("#legend").replaceChildren(g);
@@ -421,7 +425,9 @@ async function download(idx, box, draw) {
 
 // ---- start ----
 seg($("#layers"), LAYERS, "layer", () => { legend(); paintField(); drawOver(); });
-seg($("#bases"), [["simple", "Simple"], ["chart", "Nautical"], ["photo", "Satellite"]], "base", restyle);
+const BASES = [["simple", "Simple"], ["chart", "Nautical"], ["photo", "Satellite"]], bases = () => { seg($("#bases"), BASES, "base", () => { restyle(); $("#base").value = S.base; }); $("#base").value = S.base; };
+$("#base").replaceChildren(...BASES.map(([value, textContent]) => el("option", { value, textContent }))); bases();
+$("#base").onchange = () => { S.base = $("#base").value; store.set("base", S.base); bases(); restyle(); };
 legend(); play(false);
 $("#update").onclick = update;
 $("#more").onclick = () => { setup(); $("#settings").showModal(); };
@@ -431,7 +437,7 @@ $("#top").addEventListener("touchstart", (e) => { y0 = e.target.id === "time" ? 
 $("#top").addEventListener("touchend", (e) => { if (y0 == null) return; const d = e.changedTouches[0].clientY - y0; if (Math.abs(d) > 40 && d < 0 !== $("#panel").classList.contains("open")) $("#grip").click(); });
 $("#time").oninput = (e) => { play(false); setTime(hours[0].t + e.target.value * 36e5); };
 $("#play").onclick = () => play(!S.playing);
-$("#now").onclick = () => { play(false); setTime(Date.now()); };
+$("#now").onclick = () => { play(false); setTime(first()); };
 $("#star").onclick = () => { store.set("home", { name: S.spot.name, lat: S.spot.lat, lon: S.spot.lon }); panel(); };
 $("#here").onclick = () => {
   if (!navigator.geolocation) return;
@@ -442,7 +448,7 @@ $("#here").onclick = () => {
     drawOver();
   }, () => alert("Your position isn't available. Allow location access in the browser and try again."), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
 };
-addEventListener("resize", () => { if (S.fc) { strip(); sheet(); } });
+addEventListener("resize", () => { legend(); if (S.fc) { strip(); sheet(); } });
 addEventListener("online", update);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.fc) { all(); if (Date.now() - (S.obs ? Date.parse(S.obs.made) : 0) > 15 * 6e4) update(); } });
 setInterval(() => { if (!document.hidden) { ageLine(); if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);

@@ -14,7 +14,8 @@
 <header>
   <img src="icon.svg" alt="" width="34" height="34">
   <div class="grow"><strong>Goodsail</strong><small id="age" role="status">Loading…</small></div>
-  <button id="update" class="main">Update</button>
+  <button id="update" class="main" aria-label="Update"><span class="wide">Update</span><span class="slim"><svg viewBox="0 0 24 24"><path d="M19.5 12 A7.5 7.5 0 1 1 17.3 6.7 L19.5 9 M19.5 4.5 V9 H15"/></svg></span></button>
+  <label id="style" class="slim"><svg viewBox="0 0 24 24"><path d="M12 3.5 L21 8.5 L12 13.5 L3 8.5 Z M3 12.5 L12 17.5 L21 12.5 M3 16.3 L12 21.3 L21 16.3"/></svg><select id="base" aria-label="Map style"></select></label>
   <button id="more" aria-label="Settings and offline"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1"/></svg></button>
 </header>
 <div id="tools">
@@ -26,7 +27,7 @@
 <main id="panel">
   <button id="grip" aria-label="Show more or less" aria-expanded="false"><i></i></button>
   <section id="top">
-    <div class="row"><h1 id="place"></h1><button id="star" aria-pressed="false">Set as home spot</button></div>
+    <div class="row"><h1 id="place"></h1><button id="star" aria-pressed="false"><span class="wide" id="startext"></span><span class="slim"><svg viewBox="0 0 24 24"><path d="M4 11 L12 4 L20 11 M6 9.5 V19.5 H18 V9.5"/></svg></span></button></div>
     <div id="rating"><span id="badge"></span><p id="why"></p></div>
     <div class="row time"><button id="play" aria-label="Play the forecast"></button><output id="when" for="time"></output><button id="now">Now</button></div>
     <div id="track"><canvas id="strip" aria-hidden="true"></canvas><input id="time" type="range" min="0" step="1" aria-label="Forecast time"></div>

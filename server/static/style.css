@@ -38,5 +38,18 @@ progress{width:100%;accent-color:var(--teal)}
 .maplibregl-ctrl-bottom-right{bottom:var(--sheet,236px)!important;right:60px!important}.maplibregl-ctrl-attrib{font-size:11px;color:#0B1626}
 @media(min-width:900px){header{right:auto;width:400px}#panel{top:74px;bottom:8px;left:8px;right:auto;width:400px;border:1px solid var(--line);border-radius:14px;max-height:none;padding-top:12px}#grip{display:none}#rest{display:block!important}
 #tools{left:auto;right:8px;top:8px;align-items:flex-end}#legend{top:106px}#here{bottom:32px}.maplibregl-ctrl-bottom-right{bottom:0!important}}
+.slim{display:none}
 @media(max-width:380px){.seg button{padding:0 8px;font-size:13px}}
-@media(max-height:560px) and (max-width:899px){#legend{display:none}}
+
+/* Phones: small bars, so the map stays visible. Same layout as the app. */
+@media(max-width:899px){.wide{display:none}.slim{display:block}
+header{left:auto;top:calc(8px + env(safe-area-inset-top));width:44px;padding:0;border:0;background:none;flex-direction:column;gap:6px}header img,header strong{display:none}header button,#style{width:44px;height:44px;padding:0;border-radius:50%}
+#style{position:relative;border:1px solid var(--line);background:var(--card);display:grid}#style select{position:absolute;inset:0;opacity:0;min-height:0;height:100%;padding:0;cursor:pointer}#style:focus-within{outline:3px solid var(--teal);outline-offset:2px}
+#age{position:fixed;left:8px;bottom:calc(var(--sheet,170px) + 6px);background:color-mix(in srgb,var(--card) 82%,transparent);color:var(--text);border-radius:8px;padding:2px 7px;font-size:12px}
+#tools{top:calc(8px + env(safe-area-inset-top));max-width:calc(100vw - 68px)}#bases{display:none}.seg button{min-height:42px}
+#legend{left:8px;right:auto;width:min(290px,calc(100vw - 68px));top:calc(56px + env(safe-area-inset-top));display:flex;padding:3px 7px;font-size:11px;line-height:13px}#legend div{display:block;flex:1;text-align:left}#legend div:first-child{flex:0 0 32px}#legend i{display:block;height:6px}#legend span{display:block}#legend span:last-child{color:var(--dim)}
+#panel{max-height:calc(100dvh - 10px - env(safe-area-inset-top))}#grip{min-height:18px;height:18px}#top{display:grid;grid-template-columns:44px 1fr auto;column-gap:10px;align-items:center;padding-bottom:4px}#top .row{display:contents}#top>.row:first-child{display:flex;grid-column:1/3}h1{font-size:18px;flex:1}#star{border:0;background:none;min-height:44px;padding:0}#star[aria-pressed=true]{background:none;color:var(--teal)}#star[aria-pressed=true] path{fill:currentColor}
+#rating{display:contents}#badge{grid-column:3;grid-row:1;font-size:15px;padding:4px 10px}#why{grid-column:1/-1;grid-row:2;padding-bottom:4px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.open #why{-webkit-line-clamp:none}
+#play{grid-column:1;grid-row:3/5;min-height:44px;border-radius:50%}.time output{grid-column:2/-1;grid-row:3;text-align:left;font-size:14px}#track{grid-column:2/-1;grid-row:4;margin:0 -8px 0 -8px}
+#now{position:fixed;z-index:2;right:64px;bottom:calc(var(--sheet,170px) + 12px);height:48px;border-radius:24px}#now.idle,.open #now{display:none}
+.maplibregl-ctrl-bottom-right{right:auto!important;left:0;bottom:calc(var(--sheet,170px) + 20px)!important}}

@@ -38,8 +38,8 @@ class MainActivity : Activity() {
     private val now get() = System.currentTimeMillis()
     private lateinit var geo: Geo; private lateinit var sea: Sea; private lateinit var panel: LinearLayout; private lateinit var head: LinearLayout; private lateinit var top: LinearLayout; private lateinit var body: ScrollView; private lateinit var rest: LinearLayout
     private lateinit var ageText: TextView; private lateinit var place: TextView; private lateinit var badge: TextView; private lateinit var why: TextView; private lateinit var whenText: TextView
-    private lateinit var update: TextView; private lateinit var star: TextView; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton
-    private lateinit var root: FrameLayout; private lateinit var controls: LinearLayout
+    private lateinit var update: View; private lateinit var star: android.widget.ImageButton; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton
+    private lateinit var root: FrameLayout; private lateinit var foot: View; private lateinit var controls: LinearLayout
     private var hours = emptyList<Slot>(); private var wide = false; private var bars = Rect(); private var fitted = false
     private val main = Handler(Looper.getMainLooper()); private var playing = false
     private val limits get() = Prefs.limits(this)
@@ -57,67 +57,72 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { background = round(Palette.card, 14); setPadding(dp(3), dp(3), dp(3), dp(3)) }
         fun draw() { box.removeAllViews(); val on = Prefs.get(this, key, items[0].first)
             for ((k, n) in items) box.addView(tv(n, 14.5f, k == on, if (k == on) Palette.bg else Palette.ink).apply { gravity = Gravity.CENTER; background = pressable(if (k == on) Palette.teal else Palette.card, 11); setPadding(dp(12), 0, dp(12), 0); isSelected = k == on; isClickable = true; isFocusable = true
-                setOnClickListener { Prefs.set(this@MainActivity, key, k); draw(); done() } }, LinearLayout.LayoutParams(-2, dp(42))) }
-        draw(); return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(box); layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) } }
+                setOnClickListener { Prefs.set(this@MainActivity, key, k); draw(); done() } }, LinearLayout.LayoutParams(-2, dp(38))) }
+        draw(); return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(box); layoutParams = LinearLayout.LayoutParams(-2, -2) }
     }
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
     private fun build() {
         root = FrameLayout(this).apply { setBackgroundColor(Palette.bg) }
         sea = Sea(this, geo).apply { layer = Prefs.get(context, "layer", "wind"); base = Prefs.get(context, "base", "simple"); contentDescription = "Map. Tap the place name below for a list of places."; onTap = { s -> choose(s) } }
         root.addView(sea, FrameLayout.LayoutParams(-1, -1))
-        ageText = tv("", 12.5f, false, Palette.mute); update = btn("Update", true) { Store.update(this) }
-        head = row(android.widget.ImageView(this).apply { setImageResource(R.mipmap.ic_launcher_round); layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) } },
-            column(tv("Goodsail", 17f, true), ageText).grow().apply { setPadding(0, 0, dp(8), 0) }, update, sign(R.drawable.ic_settings, "Settings") { settings() }).apply { background = round(Palette.card, 18); setPadding(dp(10), dp(4), dp(4), dp(4)) }
-        controls = column(choices(LAYERS, "layer") { sea.layer = Prefs.get(this, "layer", "wind"); legend.scale = SCALES.getValue(sea.layer); sea.paintField(); sea.invalidate() }, choices(BASES, "base") { sea.base = Prefs.get(this, "base", "simple"); credits(); sea.invalidate() })
-        legend = Legend(this, !wide).apply { scale = SCALES.getValue(sea.layer) }; credit = tv("", 10.5f, false, Palette.ink).apply { background = round((Palette.card and 0xFFFFFF) or 0xCC000000.toInt(), 8); setPadding(dp(6), dp(2), dp(6), dp(2)) }; credits()
-        here = sign(R.drawable.ic_here, "Show my position", back = Palette.card) { locate() }
+        // Everything on the map is small, so the map stays visible: one bar with its colours at the top, round buttons at the right.
+        ageText = tv("", 11.5f); update = sign(R.drawable.ic_update, "Update the forecast", Palette.bg, Palette.teal) { Store.update(this) }
+        head = column(update, sign(R.drawable.ic_layers, "Map style", back = Palette.card) { styles() }, sign(R.drawable.ic_settings, "Settings", back = Palette.card) { settings() }).apply { for (i in 0 until childCount) (getChildAt(i).layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6) }
+        controls = column(choices(LAYERS, "layer") { sea.layer = Prefs.get(this, "layer", "wind"); legend.scale = SCALES.getValue(sea.layer); sea.paintField(); sea.invalidate() })
+        legend = Legend(this).apply { scale = SCALES.getValue(sea.layer) }; credit = tv("", 10.5f)
+        foot = row(ageText, credit).apply { background = round((Palette.card and 0xFFFFFF) or 0xCC000000.toInt(), 8); setPadding(dp(6), dp(2), dp(6), dp(2)) }; credits()
+        here = sign(R.drawable.ic_here, "Show my position", back = Palette.card) { locate() }; nowButton = btn("Now") { play(false); setTime(now) }.apply { background = pressable(Palette.card, 24); visibility = View.GONE }
 
-        place = tv("", 20f, true).apply { maxLines = 2; gravity = Gravity.CENTER_VERTICAL; minHeight = dp(48); isClickable = true; isFocusable = true; background = pressable(Palette.bg, 10); setOnClickListener { places() } }
-        star = btn("") { Prefs.home(this, spot!!); Alerts.plan(this); show(); if (!Alerts.allowed(this) && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) }
-        badge = tv("", 16f, true).apply { setPadding(dp(12), dp(7), dp(12), dp(7)) }; why = tv("", 14.5f).apply { maxLines = 4; setPadding(dp(10), 0, 0, 0) }; whenText = tv("", 15.5f).apply { gravity = Gravity.CENTER }
+        place = tv("", 18f, true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44); isClickable = true; isFocusable = true; background = pressable(Palette.bg, 10); setOnClickListener { places() } }
+        star = sign(R.drawable.ic_home, "Set as home spot") { Prefs.home(this, spot!!); Toast.makeText(this, "Home spot: ${spot!!.name}", Toast.LENGTH_SHORT).show(); Alerts.plan(this); show(); if (!Alerts.allowed(this) && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) }
+        badge = tv("", 15f, true).apply { setPadding(dp(10), dp(5), dp(10), dp(5)) }; why = tv("", 14f).apply { maxLines = if (open) 8 else 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(4)) }; whenText = tv("", 13.5f, true)
         play = sign(R.drawable.ic_play, "Play the forecast", back = Palette.cardHi) { play(!playing) }
         strip = Strip(this).apply { contentDescription = "Time"; setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { invalidate(); if (user) { play(false); hours.getOrNull(p)?.let { setTime(it.t, true) } } }; override fun onStartTrackingTouch(s: SeekBar) {}; override fun onStopTrackingTouch(s: SeekBar) { details() } }) }
-        val grip = FrameLayout(this).apply { addView(View(context).apply { background = round(Palette.mute, 3) }, FrameLayout.LayoutParams(dp(44), dp(5), Gravity.CENTER)); contentDescription = "Show more or less"; isClickable = true; isFocusable = true; setOnClickListener { slide(!open) } }
-        top = column(row(place.grow(), star), row(badge, why.grow()).apply { minimumHeight = dp(44) }, row(play, whenText.grow(), btn("Now") { play(false); setTime(now) }).apply { setPadding(0, dp(4), 0, dp(4)) })
-        top.addView(strip, LinearLayout.LayoutParams(-1, dp(50))); top.setPadding(dp(14), 0, dp(14), dp(8))
+        val grip = FrameLayout(this).apply { addView(View(context).apply { background = round(Palette.mute, 3) }, FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER)); contentDescription = "Show more or less"; isClickable = true; isFocusable = true; setOnClickListener { slide(!open) } }
+        val hoursBox = column(whenText).apply { addView(strip, LinearLayout.LayoutParams(-1, dp(46))) }.grow(); (play.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10)
+        top = column(row(place.grow(), star, badge), why, row(play, hoursBox)); top.setPadding(dp(14), 0, dp(14), dp(4))
         rest = column().apply { setPadding(dp(14), dp(4), dp(14), dp(24)) }; body = ScrollView(this).apply { addView(rest) }
         panel = object : LinearLayout(this) {   // a swipe up or down on the upper part opens and closes it
             var x0 = 0f; var y0 = 0f
             override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
                 if (wide) return false
-                when (e.actionMasked) { MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y }; MotionEvent.ACTION_MOVE -> { val dy = e.y - y0; if (y0 < body.top && y0 < this@MainActivity.top.top + strip.top && abs(dy) > dp(18) && abs(dy) > abs(e.x - x0) * 1.5f) { slide(dy < 0); return true } } }
+                when (e.actionMasked) { MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y }; MotionEvent.ACTION_MOVE -> { val dy = e.y - y0; if (y0 < body.top && y0 < this@MainActivity.top.top + why.bottom && abs(dy) > dp(18) && abs(dy) > abs(e.x - x0) * 1.5f) { slide(dy < 0); return true } } }
                 return false
             }
             override fun onTouchEvent(e: MotionEvent) = true
         }.apply { orientation = LinearLayout.VERTICAL; background = round(Palette.bg, 22).apply { if (!wide) cornerRadii = FloatArray(8) { if (it < 4) dp(22).toFloat() else 0f } } }
-        if (!wide) panel.addView(grip, LinearLayout.LayoutParams(-1, dp(24)))
+        if (!wide) panel.addView(grip, LinearLayout.LayoutParams(-1, dp(18)))
         panel.addView(top); panel.addView(body, LinearLayout.LayoutParams(-1, 0))
-        root.addView(credit, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START)); root.addView(here, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.END)); root.addView(legend, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or if (wide) Gravity.END else Gravity.START))
-        root.addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or if (wide) Gravity.END else Gravity.START)); root.addView(panel, FrameLayout.LayoutParams(if (wide) dp(380) else -1, -2, Gravity.BOTTOM or Gravity.START)); root.addView(head, FrameLayout.LayoutParams(if (wide) dp(380) else -1, -2, Gravity.TOP or Gravity.START))
+        root.addView(foot, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START)); root.addView(here, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END)); root.addView(nowButton, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.END))
+        root.addView(legend, FrameLayout.LayoutParams(dp(264), -2, Gravity.TOP or Gravity.START)); root.addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)); root.addView(head, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        root.addView(panel, FrameLayout.LayoutParams(if (wide) dp(380) else -1, -2, Gravity.BOTTOM or Gravity.START))
         root.setOnApplyWindowInsetsListener { _, i -> bars = if (Build.VERSION.SDK_INT >= 30) i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { Rect(it.left, it.top, it.right, it.bottom) } else Rect(); place(); i }
         head.addOnLayoutChangeListener { _, _, a, _, b, _, c, _, e -> if (b - a != e - c) root.post { place() } }; top.addOnLayoutChangeListener { _, _, a, _, b, _, c, _, e -> if (b - a != e - c) root.post { place() } }
         root.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) root.post { place() } }
         setContentView(root); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
     }
-    private fun credits() { credit.text = "NOAA · © OpenStreetMap" + when (sea.base) { "chart" -> " · not for navigation"; "photo" -> " · USGS"; else -> "" } }
+    private fun styles() = android.widget.PopupMenu(this, head.getChildAt(1)).run {
+        BASES.forEachIndexed { i, (k, n) -> menu.add(1, i, i, n).isChecked = k == sea.base }; menu.setGroupCheckable(1, true, true)
+        setOnMenuItemClickListener { sea.base = BASES[it.itemId].first; Prefs.set(this@MainActivity, "base", sea.base); credits(); sea.invalidate(); true }; show()
+    }
+    private fun credits() { credit.text = " · NOAA · © OpenStreetMap" + when (sea.base) { "chart" -> " · not for navigation"; "photo" -> " · USGS"; else -> "" } }
     private fun View.edges(l: Int = -1, t: Int = -1, r: Int = -1, b: Int = -1) { val p = layoutParams as FrameLayout.LayoutParams; val o = listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin); if (l >= 0) p.leftMargin = l; if (t >= 0) p.topMargin = t; if (r >= 0) p.rightMargin = r; if (b >= 0) p.bottomMargin = b; if (o != listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin)) layoutParams = p }
     private fun View.high(h: Int) { if (layoutParams.height != h) { layoutParams.height = h; requestLayout() } }
-    private fun openHeight() = max(0, root.height - bars.top - dp(8) - head.height - dp(8) - top.height - (if (wide) 0 else dp(24)) - bars.bottom)
+    private fun openHeight() = max(0, root.height - bars.top - dp(8) - top.height - dp(if (wide) 16 else 18) - bars.bottom)
     /** Puts everything between the system bars and next to the panel. */
     private fun place() {
         if (root.height == 0 || top.height == 0 || head.height == 0) return
-        val g = dp(8); val low = (if (wide) 0 else dp(24) + top.height) + bars.bottom; val side = if (wide) dp(380) + bars.left + g else 0
-        head.edges(bars.left + g, bars.top + g, if (wide) 0 else bars.right + g); controls.edges(bars.left + g, bars.top + g + if (wide) 0 else head.height, bars.right + g)
-        (legend.layoutParams as FrameLayout.LayoutParams).let { legend.edges(bars.left + g, t = bars.top + g + (if (wide) 0 else head.height) + controls.height + g, r = bars.right + g) }
+        val g = dp(8); val low = (if (wide) 0 else dp(18) + top.height) + bars.bottom; val side = if (wide) dp(380) + bars.left + g else bars.left; val bottom = if (wide) bars.bottom else low
+        controls.edges(side + g, bars.top + g); legend.edges(side + g, bars.top + g + controls.height + dp(4)); head.edges(t = bars.top + g, r = bars.right + g)
         panel.edges(if (wide) bars.left + g else 0); panel.setPadding(0, if (wide) dp(8) else 0, 0, bars.bottom)
-        credit.edges(side + g, b = (if (wide) bars.bottom else low) + dp(6)); here.edges(r = bars.right + dp(10), b = (if (wide) bars.bottom else low) + dp(10))
+        foot.edges(side + g, b = bottom + dp(6)); here.edges(r = bars.right + g, b = bottom + g); nowButton.edges(r = bars.right + g + dp(54), b = bottom + g)
         if (!sliding) body.high(if (open) openHeight() else 0)
-        sea.free = Rect(side, bars.top + g + (if (wide) 0 else head.height + controls.height + legend.height + g), bars.right, if (wide) bars.bottom else low)
+        sea.free = Rect(if (wide) side else 0, bars.top + g + controls.height + legend.height, bars.right, bottom)
         if (!fitted) { fitted = true; if (Sea.zoom == 0.0) sea.fit() }
     }
     private var sliding = false
     private fun slide(to: Boolean) {
-        if (wide || sliding || open == to) return; open = to; if (to) details(); sliding = true
+        if (wide || sliding || open == to) return; open = to; why.maxLines = if (to) 8 else 2; if (to) details(); sliding = true
         ValueAnimator.ofInt(body.height, if (to) openHeight() else 0).apply { duration = 220; addUpdateListener { body.high(it.animatedValue as Int); if (it.animatedFraction == 1f) { sliding = false; root.post { place() } } }; start() }
     }
 
@@ -129,7 +134,7 @@ class MainActivity : Activity() {
     private fun ages() {
         val f = Store.fc; val old = f != null && now - f.made > 15 * HOUR; update.isEnabled = !Store.busy; update.alpha = if (Store.busy) .5f else 1f
         ageText.text = when { Store.busy -> "Updating…"; f == null -> if (Store.failed) "No connection, nothing saved yet" else "Loading…"; else -> "${if (Store.failed) "Offline ·" else "From"} ${age(now - f.made)}${if (old) ", outdated" else ""}" }
-        ageText.setTextColor(if (old || (f == null && Store.failed)) Palette.red else Palette.mute)
+        ageText.setTextColor(if (old || (f == null && Store.failed)) Palette.red else Palette.ink)
     }
     /** After new data, new limits or a new hour. */
     private fun all() {
@@ -140,7 +145,7 @@ class MainActivity : Activity() {
     }
     private fun levels() { val l = limits; sea.levels = PLACES.associate { it.name to if (expired()) NONE else Store.rating(this, it, time, l).level } }
     private fun show() {
-        val s = spot ?: return; place.text = "${s.name} ▾"; val h = Prefs.home(this); star.text = if (h != null && h.lat == s.lat && h.lon == s.lon) "Home ✓" else "Set as home"
+        val s = spot ?: return; place.text = "${s.name} ▾"; val h = Prefs.home(this); val isHome = h != null && h.lat == s.lat && h.lon == s.lon; star.setImageResource(if (isHome) R.drawable.ic_home_full else R.drawable.ic_home); star.setColorFilter(if (isHome) Palette.teal else Palette.ink); star.contentDescription = if (isHome) "This is your home spot" else "Set as home spot"
         if (Store.fc == null) { sea.spot = s; sea.invalidate(); return }
         hours = Store.hours(this, s, limits); strip.hours = hours; setTime(time, false)
     }
@@ -153,7 +158,7 @@ class MainActivity : Activity() {
         if (expired()) { l = BAD; badge.text = "Forecast is over"; why.text = "The saved forecast has ended. Update as soon as you have a connection." }
         else { badge.text = "${MARKS[l]} ${WORDS[l]}"; why.text = if (l == NONE && v.wave == null) (if (geo.onLand(s.lat, s.lon)) "This spot is on land. Tap the water." else "There is no wave forecast here, so no rating.") else r.sentence }
         badge.setTextColor(levelColour(l)); badge.background = round(Palette.card, 12).apply { setStroke(dp(2), levelColour(l)) }
-        whenText.text = "${dayText(time)}, ${clock(time)}${if (time == Store.first() && !expired()) " (now)" else ""}"; if (Build.VERSION.SDK_INT >= 30) strip.stateDescription = "${whenText.text}: ${badge.text}"
+        nowButton.visibility = if (time == Store.first()) View.GONE else View.VISIBLE; whenText.text = "${dayText(time)}, ${clock(time)}${if (time == Store.first() && !expired()) " (now)" else ""}"; if (Build.VERSION.SDK_INT >= 30) strip.stateDescription = "${whenText.text}: ${badge.text}"
     }
     private fun title(s: String) = tv(s, 16f, true).apply { setPadding(0, dp(14), 0, dp(8)) }
     private fun note(s: String, c: Int = Palette.mute) = tv(s, 13.5f, false, c).apply { setPadding(0, dp(4), 0, dp(4)) }

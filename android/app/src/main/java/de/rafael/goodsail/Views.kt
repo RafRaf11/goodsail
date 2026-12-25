@@ -28,25 +28,16 @@ class Strip(c: Context) : SeekBar(c) {
     }
 }
 
-/** Colours and what they stand for, in both units. */
+/** Colours and what they stand for, in both units. Each number stands at the left end of its colour. */
 @SuppressLint("ViewConstructor")
-class Legend(c: Context, private val flat: Boolean) : View(c) {
-    var scale = SCALES.getValue("wind"); set(v) { field = v; contentDescription = "Colours in ${v.a} and ${v.b}"; requestLayout(); invalidate() }
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val d = resources.displayMetrics.density; private val row = 17 * d
-    override fun onMeasure(w: Int, h: Int) = if (flat) setMeasuredDimension(minOf(MeasureSpec.getSize(w), (350 * d).toInt()), (44 * d).toInt()) else setMeasuredDimension((86 * d).toInt(), (row * (scale.steps.size + 1) + 12 * d).toInt())
-    private fun step(v: Double) = if (v % 1.0 == 0.0) r(v) else r(v, 1)
-    /** One line: each number stands at the left end of its colour. */
-    private fun flat(g: Canvas) {
-        p.color = Palette.card; g.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 12 * d, 12 * d, p); p.textSize = 11.5f * d; p.textAlign = Paint.Align.LEFT; val x0 = 42 * d; val w = (width - x0 - 8 * d) / scale.steps.size
-        p.color = Palette.ink; g.drawText(scale.a, 8 * d, 14 * d, p); p.color = Palette.mute; g.drawText(scale.b, 8 * d, 38 * d, p)
-        scale.steps.forEachIndexed { i, (v, c) -> val x = x0 + i * w; p.color = c; g.drawRect(x, 18 * d, x + w + .5f, 26 * d, p); p.color = Palette.ink; g.drawText(step(v) + if (i == scale.steps.size - 1) "+" else "", x, 14 * d, p); p.color = Palette.mute; g.drawText(r(v * scale.f, scale.digits), x, 38 * d, p) }
-    }
+class Legend(c: Context) : View(c) {
+    var scale = SCALES.getValue("wind"); set(v) { field = v; contentDescription = "Colours in ${v.a} and ${v.b}"; invalidate() }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val d = resources.displayMetrics.density
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (34 * d).toInt())
     override fun onDraw(g: Canvas) {
-        if (flat) return flat(g)
-        p.color = Palette.card; p.style = Paint.Style.FILL; g.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 12 * d, 12 * d, p); p.textSize = 11.5f * d; p.textAlign = Paint.Align.RIGHT
-        fun line(i: Int, a: String, b: String) { val y = 6 * d + row * i + row / 2 - (p.ascent() + p.descent()) / 2; p.color = Palette.ink; g.drawText(a, 46 * d, y, p); p.color = Palette.mute; g.drawText(b, 79 * d, y, p) }
-        line(0, scale.a, scale.b)
-        scale.steps.reversed().forEachIndexed { i, (v, c) -> p.color = c; g.drawRect(8 * d, 6 * d + row * (i + 1), 19 * d, 6 * d + row * (i + 2) + .5f, p); val t = step(v); line(i + 1, if (i == 0) "$t+" else t, r(v * scale.f, scale.digits)) }
+        p.color = Palette.card; g.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 10 * d, 10 * d, p); p.textSize = 10.5f * d; val x0 = 36 * d; val w = (width - x0 - 7 * d) / scale.steps.size
+        p.color = Palette.ink; g.drawText(scale.a, 7 * d, 11.5f * d, p); p.color = Palette.mute; g.drawText(scale.b, 7 * d, 30 * d, p)
+        scale.steps.forEachIndexed { i, (v, c) -> val x = x0 + i * w; p.color = c; g.drawRect(x, 14 * d, x + w + .5f, 20 * d, p); p.color = Palette.ink; g.drawText((if (v % 1.0 == 0.0) r(v) else r(v, 1)) + if (i == scale.steps.size - 1) "+" else "", x, 11.5f * d, p); p.color = Palette.mute; g.drawText(r(v * scale.f, scale.digits), x, 30 * d, p) }
     }
 }
 

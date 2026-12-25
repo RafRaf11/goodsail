@@ -30,7 +30,7 @@ class SettingsActivity : Activity() {
         val l = Prefs.limits(this); limit("Wind", "wind", l.wind, "kn", "km/h", KMH, 0); limit("Gusts", "gust", l.gust, "kn", "km/h", KMH, 0); limit("Waves", "wave", l.wave, "ft", "m", METRE, 1)
         box.addView(btn("Back to the standard limits") { listOf("wind", "gust", "wave").forEach { Prefs.set(this, it, null) }; fill() })
         box.addView(title("Notifications")); val home = Prefs.home(this)
-        box.addView(note(if (home == null) "Choose a home spot on the map first: tap a place, then \"Set as home\"." else "For your home spot: ${home.name}. Checked about once an hour while there is a connection."))
+        box.addView(note(if (home == null) "Choose a home spot on the map first: tap a place, then the house button." else "For your home spot: ${home.name}. Checked about once an hour while there is a connection."))
         toggle("New official warnings", "tell_warnings", home != null); toggle("Good sailing windows (3 hours or more)", "tell_good", home != null)
         if (home != null && !Alerts.allowed(this)) box.addView(btn("Allow notifications") { if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) })
         val f = Store.fc
