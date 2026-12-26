@@ -63,3 +63,34 @@ class Plot(c: Context, private val hours: List<Slot>, private val l: Limits, pri
         p.pathEffect = null; p.color = Palette.teal; p.strokeWidth = 2.5f * d; g.drawPath(path { it.wind }, p); p.color = Palette.ink; p.strokeWidth = 1.5f * d; g.drawLine(x(now), t, x(now), b, p); p.style = Paint.Style.FILL
     }
 }
+
+/** A ring round the update button that fills up; the sign under it turns. */
+class Turning(private val on: View, private val color: Int) : android.graphics.drawable.Drawable() {
+    var part = 0f; set(v) { field = v; invalidateSelf() }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = on.context.dp(3).toFloat() }
+    override fun draw(c: Canvas) {
+        val i = p.strokeWidth * 1.1f; val b = bounds; c.save(); c.rotate(-on.rotation, b.exactCenterX(), b.exactCenterY())
+        p.color = (color and 0xFFFFFF) or 0x40000000; c.drawArc(b.left + i, b.top + i, b.right - i, b.bottom - i, 0f, 360f, false, p)
+        p.color = color; c.drawArc(b.left + i, b.top + i, b.right - i, b.bottom - i, -90f, 360f * part.coerceIn(.02f, 1f), false, p); c.restore()
+    }
+    override fun setAlpha(a: Int) {}
+    override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+    @Deprecated("") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/** The message of the update: what it is getting, then what came of it. */
+class Notice(c: Context) : android.widget.LinearLayout(c) {
+    private val head = c.tv("", 14.5f, true); private val sub = c.tv("", 13f, false, Palette.mute); private val mark = c.tv("", 17f, true).apply { gravity = android.view.Gravity.CENTER }
+    private val bar = android.widget.ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(Palette.teal); progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Palette.mute) }
+    init {
+        orientation = VERTICAL; background = c.round(Palette.card); elevation = c.dp(4).toFloat(); setPadding(c.dp(14), c.dp(10), c.dp(14), c.dp(10)); visibility = GONE; accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        addView(c.row(mark, c.column(head, sub).grow())); addView(bar, LayoutParams(-1, c.dp(5)).apply { topMargin = c.dp(6) }); setOnClickListener { leave() }
+    }
+    private val leaving = Runnable { leave() }
+    private fun leave() { animate().alpha(0f).setDuration(200).withEndAction { visibility = GONE } }
+    fun show(title: String, text: String, part: Float? = null, sign: String = "", color: Int = Palette.teal, stay: Long = 0) {
+        removeCallbacks(leaving); animate().cancel(); alpha = 1f; visibility = VISIBLE; if (head.text.toString() != title) head.text = title; if (sub.text.toString() != text) sub.text = text
+        mark.visibility = if (sign.isEmpty()) GONE else VISIBLE; mark.text = sign; mark.setTextColor(color); mark.minWidth = context.dp(26); mark.setPadding(0, 0, context.dp(8), 0)
+        bar.visibility = if (part == null) GONE else VISIBLE; part?.let { bar.setProgress((it * 1000).toInt(), true) }; if (stay > 0) postDelayed(leaving, stay)
+    }
+}

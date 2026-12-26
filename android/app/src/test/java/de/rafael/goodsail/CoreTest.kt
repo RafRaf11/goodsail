@@ -34,8 +34,7 @@ class CoreTest {
     }
     @Test fun alertsOnlyOnce() { val (n, k) = Alerts.fresh(setOf("a", "b"), setOf("b", "c")); assertEquals(setOf("a"), n); assertEquals(setOf("a", "b"), k) }
     @Test fun landIndex() {
-        val f = org.json.JSONObject(java.io.File("src/main/assets/map.json").readText()).getJSONObject("land").getJSONArray("features")
-        val rings = List(f.length()) { f.getJSONObject(it).getJSONObject("geometry").getJSONArray("coordinates") }.flatMap { c -> List(c.length()) { c.getJSONArray(it).let { r -> Ring(DoubleArray(r.length()) { i -> r.getJSONArray(i).getDouble(0) }, DoubleArray(r.length()) { i -> r.getJSONArray(i).getDouble(1) }) } } }
+        val rings = rings(java.io.File("src/main/assets/land.bin").readBytes()); assertEquals(581, rings.size)
         val t0 = System.nanoTime(); val x = LandIndex(rings); val t1 = System.nanoTime(); val q = java.util.Random(1); val p = List(4000) { if (it < 3000) -121.02 + q.nextDouble() * 4.04 to 32.3 + q.nextDouble() * 2.44 else -140 + q.nextDouble() * 60 to 5 + q.nextDouble() * 60 }
         val slow = p.map { (a, b) -> rings.count { it.has(a, b) } % 2 == 1 }; val t2 = System.nanoTime(); assertEquals(slow, p.map { (a, b) -> x.has(a, b) }); val t3 = System.nanoTime()
         println("land index: built in ${(t1 - t0) / 1000000} ms, 4000 points ${(t2 - t1) / 1000000} ms before, ${(t3 - t2) / 1000} µs now")
@@ -45,8 +44,8 @@ class CoreTest {
     // ---- route check ----
     private fun sea(areas: List<Area> = emptyList()): Triple<(Double, Double) -> Boolean, (Double, Double) -> Int?, Way> {
         fun ring(a: org.json.JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
-        val dir = listOf("src/main/assets", "app/src/main/assets", "../server/static", "../../server/static").map { java.io.File(it) }.first { java.io.File(it, "depth.bin").exists() }
-        val f = org.json.JSONObject(java.io.File(dir, "map.json").readText()).getJSONObject("land").getJSONArray("features"); val rings = List(f.length()) { f.getJSONObject(it).getJSONObject("geometry").getJSONArray("coordinates") }.flatMap { a -> List(a.length()) { ring(a.getJSONArray(it)) } }
+        val dir = listOf("src/main/assets", "app/src/main/assets").map { java.io.File(it) }.first { java.io.File(it, "depth.bin").exists() }
+        val rings = rings(java.io.File(dir, "land.bin").readBytes())
         val index = LandIndex(rings); val depth = Depth(java.io.File(dir, "depth.bin").readBytes()); val land = { a: Double, o: Double -> index.has(o, a) }; return Triple(land, depth::feet, Way(land, depth::feet, rings, areas))
     }
     private val zones by lazy { val dir = listOf("src/main/assets", "app/src/main/assets").map { java.io.File(it) }.first { java.io.File(it, "areas.json").exists() }; areas(java.io.File(dir, "areas.json").readText()) }

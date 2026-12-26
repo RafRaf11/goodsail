@@ -167,7 +167,7 @@ private val DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US); private 
 fun local(t: Long) = Instant.ofEpochMilli(t).atZone(PACIFIC)
 fun dayText(t: Long): String = DAY.format(local(t))
 fun clock(t: Long): String = CLOCK.format(local(t))
-fun age(ms: Long): String { val m = max(0L, (ms / 6e4).roundToLong()); return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 2880 -> "${(m / 60.0).roundToInt()} h ago"; else -> "${(m / 1440.0).roundToInt()} days ago" } }
+fun age(ms: Long): String { val m = max(0L, (ms / 6e4).roundToLong()); return when { m < 1 -> tr("just now", "gerade eben"); m < 60 -> tr("$m min ago", "vor $m min"); m < 2880 -> (m / 60.0).roundToInt().let { tr("$it h ago", "vor $it h") }; else -> (m / 1440.0).roundToInt().let { tr("$it days ago", "vor $it Tagen") } } }
 
 // ---- tides and buoys ----
 class Water(val t: Long, val h: Double, val high: Boolean)
@@ -393,12 +393,16 @@ fun Shape.thin(gap: Double): Shape? {
 fun inArea(lat: Double, lon: Double) = lat in S..N && lon in W..E
 class Name(val name: String, val x: Double, val y: Double, val level: Int)
 /** Reads roads.bin, see tools/build_detail.py. */
-fun shapes(b: ByteArray): List<Shape> {
-    val out = ArrayList<Shape>(); var i = 0
-    fun next(): Int { var v = 0; var s = 0; while (true) { val x = b[i++].toInt(); v = v or ((x and 127) shl s); if (x >= 0) return v; s += 7 } }
-    fun step(): Int { val v = next(); return (v ushr 1) xor -(v and 1) }
-    while (i < b.size) { val k = b[i++].toInt(); val n = next(); var x = 0; var y = 0; val p = DoubleArray(2 * n); for (j in 0 until n) { x += step(); y += step(); p[2 * j] = mx(x / 1e5); p[2 * j + 1] = my(y / 1e5) }; out += Shape(k, p) }
-    return out
+fun shapes(b: ByteArray): List<Shape> = ArrayList<Shape>().also { out -> steps(b) { k, p -> for (j in p.indices step 2) { p[j] = mx(p[j]); p[j + 1] = my(p[j + 1]) }; out += Shape(k, p) } }
+/** The land as rings in degrees. */
+fun rings(b: ByteArray): List<Ring> = ArrayList<Ring>().also { out -> steps(b) { _, p -> out += Ring(DoubleArray(p.size / 2) { p[2 * it] }, DoubleArray(p.size / 2) { p[2 * it + 1] }) } }
+private fun steps(b: ByteArray, each: (Int, DoubleArray) -> Unit) {
+    var i = 0
+    fun step(): Int { var v = 0; var s = 0; while (true) { val x = b[i++].toInt(); v = v or ((x and 127) shl s); if (x >= 0) return (v ushr 1) xor -(v and 1); s += 7 } }
+    while (i < b.size) {
+        val k = b[i++].toInt(); var n = 0; var s = 0; while (true) { val x = b[i++].toInt(); n = n or ((x and 127) shl s); if (x >= 0) break; s += 7 }
+        var x = 0; var y = 0; val p = DoubleArray(2 * n); for (j in 0 until n) { x += step(); y += step(); p[2 * j] = x / 1e5; p[2 * j + 1] = y / 1e5 }; each(k, p)
+    }
 }
 
 /** Cuts a ring to a box (Sutherland-Hodgman). Points are x, y, x, y... */

@@ -7,11 +7,12 @@ android {
         applicationId = "de.rafael.goodsail"
         minSdk = 28
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.7.1"
+        versionCode = 10
+        versionName = "0.7.2"
     }
     buildFeatures { buildConfig = true }
-    buildTypes { release { isMinifyEnabled = false } }
+    // Installed builds are release ones: Android never optimises debuggable apps, they start and draw far slower. Same key as before.
+    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 // Pictures of the screens without a device: gradlew testDebugUnitTest -Pshots (needs JDK 21, downloads a whole Android).

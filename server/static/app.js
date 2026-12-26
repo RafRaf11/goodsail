@@ -614,10 +614,18 @@ async function take(name, res) {
 async function saved() {
   try { const c = await caches.open("data"); await Promise.all(API.map(async (n) => { const r = await c.match("/api/" + n); if (r) await take(n, r); })); } catch { /* nothing saved */ }
 }
-async function update() {
-  if (S.busy) return;
-  S.busy = true; $("#update").disabled = true; ageLine();
-  let ok = 0;
+/** What the update is doing, then what came of it: only for whoever pressed the button. */
+let leaving = 0, asked = false, tell = () => {};
+function notice(title, text, part, kind = "") {
+  const n = $("#notice"); clearTimeout(leaving); n.hidden = false; n.className = kind; n.querySelector("b").textContent = title; n.querySelector("span").textContent = text;
+  const p = n.querySelector("progress"); p.hidden = part == null; if (part != null) p.value = part; else leaving = setTimeout(() => { n.hidden = true; }, kind === "bad" ? 7000 : 5000);
+}
+const WHAT = { "forecast.bin": "wind, waves and current", "obs.json": "buoy readings", "warnings.json": "warnings", "tides.json": "tides" };
+async function update(press = false) {
+  asked ||= press; if (S.busy) return tell();
+  S.busy = true; $("#update").classList.add("busy"); ageLine();
+  let ok = 0; const before = S.fc?.made, open = new Set(API); tell = () => { const x = (API.length - open.size) / API.length; $("#update").style.setProperty("--part", x); if (asked) notice("Updating the forecast", open.size ? "Getting " + [...open].map((n) => WHAT[n]).join(", ") : "", Math.max(x, 0.03)); };
+  tell();
   await Promise.all(API.map(async (n) => {
     try {
       const r = await fetch("/api/" + n, { signal: AbortSignal.timeout(45000), cache: "no-cache" });
@@ -625,8 +633,14 @@ async function update() {
       const copy = r.clone(); await take(n, r); ok++;
       try { await (await caches.open("data")).put("/api/" + n, copy); } catch { /* no room */ }
     } catch { /* keep the saved one */ }
+    open.delete(n); tell();
   }));
-  S.busy = false; S.failed = ok < API.length; $("#update").disabled = false; all();
+  S.busy = false; S.failed = ok < API.length; $("#update").classList.remove("busy"); all();
+  if (!asked) return; asked = false;
+  const old = S.fc && C.age(Date.now() - S.fc.made);
+  if (S.failed) notice("Couldn't update everything", S.fc ? `The saved forecast stays, from ${old}.` : "No connection, and nothing is saved yet.", null, "bad");
+  else if (S.fc.made !== before) notice("New forecast", `Made ${old}. Buoys, warnings and tides are fresh.`, null, "good");
+  else notice("Up to date", `No newer forecast yet, this one was made ${old}. Buoys, warnings and tides are fresh.`, null, "good");
 }
 function all() {
   ageLine(); if (!S.fc) return;
@@ -708,7 +722,7 @@ const BASES = [["simple", "Simple"], ["chart", "Nautical"], ["photo", "Satellite
 $("#base").replaceChildren(...BASES.map(([value, textContent]) => el("option", { value, textContent }))); bases();
 $("#base").onchange = () => { S.base = $("#base").value; store.set("base", S.base); bases(); restyle(); };
 legend(); play(false);
-$("#update").onclick = update;
+$("#update").onclick = () => update(true);
 $("#more").onclick = () => { setup(); $("#settings").showModal(); };
 $("#grip").onclick = () => { const o = $("#panel").classList.toggle("open"); $("#grip").setAttribute("aria-expanded", o); if (o) rest(); sheet(); };
 let y0 = null;
@@ -752,7 +766,7 @@ $("#here").onclick = () => { if (!navigator.geolocation) return; compass(); foll
 document.addEventListener("visibilitychange", () => { if (document.hidden) { away(); keep(); } else { if (S.me || S.nav) locate(); if (S.nav) wake(); } });
 addEventListener("resize", () => { map?.setMinZoom(least()); legend(); if (S.fc) { strip(); sheet(); } });
 new ResizeObserver(() => { if (S.fc && !$("#panel").classList.contains("open")) sheet(); }).observe($("#top"));
-addEventListener("online", update);
+addEventListener("online", () => update());
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.fc) { all(); if (Date.now() - (S.obs ? Date.parse(S.obs.made) : 0) > 15 * 6e4) update(); } });
 setInterval(() => { if (!document.hidden) { ageLine(); if (S.nav && S.fc) { if (S.t < first()) all(); else moment(); } if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);
 const [geo, roads, names, depth, areas, marks, soundings, lines] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("roads.bin").then((r) => r.arrayBuffer()), fetch("names.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null), fetch("areas.json").then((r) => r.json()), fetch("marks.json").then((r) => r.json()), fetch("soundings.bin").then((r) => r.arrayBuffer()), fetch("lines.bin").then((r) => r.arrayBuffer())]);

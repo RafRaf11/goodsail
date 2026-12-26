@@ -23,31 +23,32 @@ object Prefs {
 }
 
 private const val FAR_GAP = 8e-6   // about one dot of the screen at zoom 7.5
-/** What's in the app itself: coast, warning zones, depths. */
-class Geo(c: Context) {
-    val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>; val areas: List<Area>
+/** What's in the app itself: coast, warning zones, depths. Everything is read side by side, never on the screen's thread. */
+class Geo(private val c: Context) {
+    private fun file(n: String) = c.assets.open(n).use { it.readBytes() }
+    private fun <T> soon(f: () -> T) = java.util.concurrent.FutureTask(f).also { Thread(it).start() }
     /** The sea chart takes a moment to read, so the map doesn't wait for it. */
-    private val reading = java.util.concurrent.FutureTask { Chart(c.assets.open("marks.json").use { it.readBytes() }.decodeToString(), c.assets.open("soundings.bin").use { it.readBytes() }).also { waiting?.invoke() } }
+    private val reading = soon { Chart(file("marks.json").decodeToString(), file("soundings.bin")).also { waiting?.invoke() } }
     @Volatile var waiting: (() -> Unit)? = null
     val chart: Chart get() = reading.get(); val chartNow: Chart? get() = if (reading.isDone) reading.get() else null
-    val lines: List<Shape> = shapes(c.assets.open("lines.bin").use { it.readBytes() }); val linesFar = lines.filter { it.kind >= 14 }.mapNotNull { it.thin(3e-6) }
-    init { Thread(reading).start() }
+    val lines: List<Shape>; val linesFar: List<Shape>; val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>; val areas: List<Area>
     private val ground: LandIndex; private val zoneOf = HashMap<Long, List<String>>()
     init {
-        fun ring(a: JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
-        fun rings(a: JSONArray) = List(a.length()) { ring(a.getJSONArray(it)) }
-        val m = JSONObject(c.assets.open("map.json").use { it.readBytes() }.decodeToString())
-        fun features(k: String) = m.getJSONObject(k).getJSONArray("features").let { f -> List(f.length()) { f.getJSONObject(it) } }
-        land = features("land").flatMap { rings(it.getJSONObject("geometry").getJSONArray("coordinates")) }
-        ground = LandIndex(land)
-        zones = features("zones").map { f -> val g = f.getJSONObject("geometry"); val k = g.getJSONArray("coordinates"); Zone(f.getJSONObject("properties").getString("id"), if (g.getString("type") == "Polygon") listOf(rings(k)) else List(k.length()) { rings(k.getJSONArray(it)) }) }
-        coast = land.map { r -> Shape(5, DoubleArray(r.x.size * 2) { if (it % 2 == 0) mx(r.x[it / 2]) else my(r.y[it / 2]) }) }
-        roads = shapes(c.assets.open("roads.bin").use { it.readBytes() })
-        coastFar = coast.mapNotNull { it.thin(FAR_GAP) }; roadsFar = roads.filter { it.kind != 2 && it.kind != 3 }.mapNotNull { it.thin(FAR_GAP) }
-        val own = PLACES.map { it.name }; val a = JSONArray(c.assets.open("names.json").use { it.readBytes() }.decodeToString())
-        names = List(a.length()) { i -> a.getJSONArray(i).let { Name(it.getString(0), mx(it.getDouble(2)), my(it.getDouble(1)), it.getInt(3)) } }.filter { it.name !in own }
-        areas = areas(c.assets.open("areas.json").use { it.readBytes() }.decodeToString())
-        depth = Depth(c.assets.open("depth.bin").use { it.readBytes() })
+        val sea = soon { shapes(file("lines.bin")).let { l -> l to l.filter { it.kind >= 14 }.mapNotNull { it.thin(3e-6) } } }
+        val streets = soon { shapes(file("roads.bin")).let { l -> l to l.filter { it.kind != 2 && it.kind != 3 }.mapNotNull { it.thin(FAR_GAP) } } }
+        val rest = soon {
+            fun rings(a: JSONArray) = List(a.length()) { i -> a.getJSONArray(i).let { r -> Ring(DoubleArray(r.length()) { r.getJSONArray(it).getDouble(0) }, DoubleArray(r.length()) { r.getJSONArray(it).getDouble(1) }) } }
+            val f = JSONObject(file("zones.json").decodeToString()).getJSONArray("features")
+            val z = List(f.length()) { i -> val o = f.getJSONObject(i); val g = o.getJSONObject("geometry"); val k = g.getJSONArray("coordinates"); Zone(o.getJSONObject("properties").getString("id"), if (g.getString("type") == "Polygon") listOf(rings(k)) else List(k.length()) { rings(k.getJSONArray(it)) }) }
+            val own = PLACES.map { it.name }; val a = JSONArray(file("names.json").decodeToString())
+            val n = List(a.length()) { i -> a.getJSONArray(i).let { Name(it.getString(0), mx(it.getDouble(2)), my(it.getDouble(1)), it.getInt(3)) } }.filter { it.name !in own }
+            Triple(z, n, areas(file("areas.json").decodeToString()))
+        }
+        val deep = soon { Depth(file("depth.bin")) }
+        land = rings(file("land.bin")); ground = LandIndex(land)
+        coast = land.map { r -> Shape(5, DoubleArray(r.x.size * 2) { if (it % 2 == 0) mx(r.x[it / 2]) else my(r.y[it / 2]) }) }; coastFar = coast.mapNotNull { it.thin(FAR_GAP) }
+        sea.get().let { lines = it.first; linesFar = it.second }; streets.get().let { roads = it.first; roadsFar = it.second }
+        rest.get().let { zones = it.first; names = it.second; areas = it.third }; depth = deep.get()
     }
     private fun key(lat: Double, lon: Double) = Math.round(lat * 1e5) * 100_000_000L + Math.round(lon * 1e5)
     fun onLand(lat: Double, lon: Double) = ground.has(lon, lat)
@@ -73,12 +74,18 @@ object Store {
     @Volatile var busy = false; private set
     @Volatile var failed = false; private set
     @Volatile var version = 0; private set
-    private lateinit var made: Geo
-    private var loaded = false
+    @Volatile private var made: Geo? = null
+    @Volatile private var loaded = false; private val making = Any(); private val opening = Any()
     private val work = Executors.newSingleThreadExecutor(); private val main = Handler(Looper.getMainLooper())
     val listeners = LinkedHashSet<() -> Unit>()
+    /** Only the bar moves: cheaper than telling everyone. */
+    var progress: (() -> Unit)? = null
 
-    @Synchronized fun geo(c: Context): Geo { if (!::made.isInitialized) made = Geo(c.applicationContext); return made }
+    // Own locks: refresh() holds the object's for as long as the network takes.
+    fun geo(c: Context): Geo = made ?: synchronized(making) { made ?: Geo(c.applicationContext).also { made = it } }
+    val ready get() = made != null && loaded
+    /** Reads what's stored without holding up the screen, then calls back on it. */
+    fun prepare(c: Context, done: () -> Unit = {}) { val a = c.applicationContext; Thread { val t = Thread { load(a) }.apply { start() }; geo(a); t.join(); main.post(done) }.start() }
     private fun dir(c: Context) = File(c.filesDir, "data").apply { mkdirs() }
     private fun tell() { main.post { listeners.toList().forEach { it() } } }
 
@@ -91,25 +98,35 @@ object Store {
         }
         version++
     }
-    @Synchronized fun load(c: Context) {
-        if (loaded) return; loaded = true
+    fun load(c: Context) { synchronized(opening) {
+        if (loaded) return
         for (n in NAMES) File(dir(c), n).takeIf { it.exists() }?.let { f -> try { read(n, f.readBytes()) } catch (_: Exception) { f.delete() } }
-    }
-    private fun fetch(path: String): ByteArray {
+        loaded = true
+    } }
+    /** How far an update is, 0 to 1, what it is getting, and what came of it. */
+    @Volatile var part = 0f; private set
+    @Volatile var getting = ""; private set
+    @Volatile var renewed = false; private set
+    private val WEIGHT = listOf(.76f, .08f, .08f, .08f)
+    private fun fetch(path: String, expect: Long = 0, got: (Float) -> Unit = {}): ByteArray {
         val h = URL("$server/api/$path").openConnection() as HttpURLConnection
-        try { h.connectTimeout = 15000; h.readTimeout = 45000; h.useCaches = false; h.setRequestProperty("User-Agent", "Goodsail"); if (h.responseCode != 200) throw java.io.IOException("Answer ${h.responseCode}"); return h.inputStream.use { it.readBytes() } } finally { h.disconnect() }
+        try { h.connectTimeout = 15000; h.readTimeout = 45000; h.useCaches = false; h.setRequestProperty("User-Agent", "Goodsail"); if (h.responseCode != 200) throw java.io.IOException("Answer ${h.responseCode}"); 
+            return h.inputStream.use { s -> val o = java.io.ByteArrayOutputStream(maxOf(expect.toInt(), 1 shl 14)); val buf = ByteArray(1 shl 15); while (true) { val n = s.read(buf); if (n < 0) break; o.write(buf, 0, n); if (expect > 0) got(minOf(1f, o.size().toFloat() / expect)) }; o.toByteArray() }
+        } finally { h.disconnect() }
     }
     /** Runs in the calling thread. True when everything is as new as on the server. */
     @Synchronized fun refresh(c: Context): Boolean {
-        load(c); busy = true; tell(); var ok = 0
-        for (n in NAMES) try {
+        load(c); busy = true; part = 0f; renewed = false; var ok = 0; var told = 0L; tell()
+        for ((i, n) in NAMES.withIndex()) try {
+            val base = WEIGHT.take(i).sum(); part = base; getting = n; main.post { progress?.invoke() }
             // The forecast is the big one: only fetch it when there is a newer one.
             val have = fc; if (n != "forecast.bin" || have == null || JSONObject(fetch("forecast.json").decodeToString()).getString("made") != have.head.getString("made")) {
-                val b = fetch(n); read(n, b); val t = File(dir(c), "$n.new"); t.writeBytes(b); if (!t.renameTo(File(dir(c), n))) t.delete()
+                val b = fetch(n, File(dir(c), n).length()) { x -> part = base + WEIGHT[i] * x; System.currentTimeMillis().let { if (it - told > 120) { told = it; main.post { progress?.invoke() } } } }
+                read(n, b); if (n == "forecast.bin") renewed = true; val t = File(dir(c), "$n.new"); t.writeBytes(b); if (!t.renameTo(File(dir(c), n))) t.delete()
             }
             ok++
         } catch (_: Exception) { /* keep the saved one */ }
-        busy = false; failed = ok < NAMES.size; tell(); return !failed
+        part = 1f; busy = false; failed = ok < NAMES.size; tell(); return !failed
     }
     fun update(c: Context) { val a = c.applicationContext; if (!busy) { busy = true; tell(); work.execute { refresh(a) } } }
 
@@ -129,3 +146,7 @@ object Store {
         return Plan(key, way, danger, list, (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), a.lat, a.lon), trip(it).level, daylight(it, a.lat, a.lon)) }, trip)
     }
 }
+
+/** Starts reading at once, before the first screen is even made. */
+class GoodsailApp : android.app.Application() { override fun onCreate() { super.onCreate(); Store.prepare(this) }
+ }

@@ -45,19 +45,26 @@ class MainActivity : Activity() {
     private val now get() = System.currentTimeMillis()
     private lateinit var geo: Geo; private lateinit var sea: Sea; private lateinit var needle: Needle; private lateinit var panel: LinearLayout; private lateinit var head: LinearLayout; private lateinit var top: LinearLayout; private lateinit var body: ScrollView; private lateinit var rest: LinearLayout
     private lateinit var ageText: TextView; private lateinit var place: TextView; private lateinit var badge: TextView; private lateinit var why: TextView; private lateinit var whenText: TextView
-    private lateinit var update: View; private lateinit var star: android.widget.ImageButton; private lateinit var close: View; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton; private lateinit var go: android.widget.Button
+    private lateinit var update: View; private lateinit var ring: Turning; private lateinit var notice: Notice; private var asked = false; private var turn: android.animation.ObjectAnimator? = null; private lateinit var star: android.widget.ImageButton; private lateinit var close: View; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton; private lateinit var go: android.widget.Button
     private lateinit var root: FrameLayout; private lateinit var foot: View; private lateinit var controls: LinearLayout
     private var hours = emptyList<Slot>(); private var wide = false; private var bars = Rect(); private var fitted = false
     private val main = Handler(Looper.getMainLooper()); private var playing = false
     private val limits get() = Prefs.limits(this)
 
     override fun onCreate(b: Bundle?) {
-        super.onCreate(b); Palette.apply(this); geo = Store.geo(this); Store.load(this); Trail.load(this); if (Nav.on) { routing = true; watching = true }
+        super.onCreate(b); Palette.apply(this); if (Store.ready) return begin()
+        setContentView(FrameLayout(this).apply { setBackgroundColor(Palette.bg); addView(tv("Goodsail", 22f, true, Palette.teal).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1)) })
+        Store.prepare(this) { if (!isDestroyed && !isFinishing) { begin(); if (started) live(true) } }
+    }
+    private var begun = false; private var started = false
+    /** Builds the screen, once the map and the saved forecast are read. */
+    private fun begin() {
+        begun = true; geo = Store.geo(this); Trail.load(this); if (Nav.on) { routing = true; watching = true }
         if (spot == null || intent.getBooleanExtra("home", false)) spot = Prefs.home(this) ?: PLACES.first { it.name == "Marina del Rey" }
         wide = resources.configuration.screenWidthDp >= 680; if (wide) open = true
         build(); Alerts.plan(this)
     }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("home", false)) Prefs.home(this)?.let { spot = it; all() } }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (begun && i.getBooleanExtra("home", false)) Prefs.home(this)?.let { spot = it; all() } }
 
     // ---- screen ----
     private fun choices(items: List<Pair<String, String>>, key: String, done: () -> Unit): View {
@@ -73,7 +80,7 @@ class MainActivity : Activity() {
         sea = Sea(this, geo).apply { layer = Prefs.get(context, "layer", "wind"); base = Prefs.get(context, "base", "simple"); contentDescription = "Map. Tap the place name below for a list of places."; onTap = { s -> choose(s) }; onLeg = { i -> under(i) } }
         root.addView(sea, FrameLayout.LayoutParams(-1, -1)); needle = Needle(this).apply { visibility = View.GONE }; root.addView(needle, FrameLayout.LayoutParams(dp(100), dp(100))); sea.needle = needle; needle.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sea.invalidate() }
         // Everything on the map is small, so the map stays visible: one bar with its colours at the top, round buttons at the right.
-        ageText = tv("", 11.5f); update = sign(R.drawable.ic_update, "Update the forecast", Palette.bg, Palette.teal) { Store.update(this) }
+        ageText = tv("", 11.5f); update = sign(R.drawable.ic_update, "Update the forecast", Palette.bg, Palette.teal) { asked = true; Store.update(this); updating() }; ring = Turning(update, Palette.bg); notice = Notice(this)
         head = column(update, sign(R.drawable.ic_layers, "Map style", back = Palette.card) { styles() }, sign(R.drawable.ic_settings, "Settings", back = Palette.card) { settings() }).apply { for (i in 0 until childCount) (getChildAt(i).layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6) }
         controls = column(choices(LAYERS, "layer") { sea.layer = Prefs.get(this, "layer", "wind"); legend.scale = SCALES.getValue(sea.layer); sea.paintField(); sea.invalidate() })
         legend = Legend(this).apply { scale = SCALES.getValue(sea.layer) }; credit = tv("", 10.5f)
@@ -103,7 +110,7 @@ class MainActivity : Activity() {
         if (!wide) panel.addView(grip, LinearLayout.LayoutParams(-1, dp(18)))
         panel.addView(top); panel.addView(body, LinearLayout.LayoutParams(-1, 0))
         root.addView(foot, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START)); root.addView(here, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END)); root.addView(nowButton, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.END))
-        root.addView(legend, FrameLayout.LayoutParams(dp(264), -2, Gravity.TOP or Gravity.START)); root.addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)); root.addView(head, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        root.addView(legend, FrameLayout.LayoutParams(dp(264), -2, Gravity.TOP or Gravity.START)); root.addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)); root.addView(head, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)); root.addView(notice, FrameLayout.LayoutParams(dp(264), -2, Gravity.TOP or Gravity.START))
         root.addView(panel, FrameLayout.LayoutParams(if (wide) dp(380) else -1, -2, Gravity.BOTTOM or Gravity.START))
         root.setOnApplyWindowInsetsListener { _, i -> bars = if (Build.VERSION.SDK_INT >= 30) i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { Rect(it.left, it.top, it.right, it.bottom) } else Rect(); place(); i }
         head.addOnLayoutChangeListener { _, _, a, _, b, _, c, _, e -> if (b - a != e - c) root.post { place() } }; top.addOnLayoutChangeListener { _, _, a, _, b, _, c, _, e -> if (b - a != e - c) root.post { place() } }
@@ -114,6 +121,21 @@ class MainActivity : Activity() {
         BASES.forEachIndexed { i, (k, n) -> menu.add(1, i, i, n).isChecked = k == sea.base }; menu.setGroupCheckable(1, true, true)
         setOnMenuItemClickListener { sea.base = BASES[it.itemId].first; sea.fling(); Prefs.set(this@MainActivity, "base", sea.base); credits(); sea.invalidate(); true }; show()
     }
+    /** The button turns and fills its ring during an update; whoever pressed it also gets told what happens. */
+    private fun updating() {
+        // Pressed during an automatic update it just shows the message.
+        if (Store.busy) {
+            ring.part = Store.part; if (turn == null) { update.foreground = ring; turn = android.animation.ObjectAnimator.ofFloat(update, "rotation", 0f, 360f).apply { duration = 1100; repeatCount = -1; interpolator = android.view.animation.LinearInterpolator(); start() } }
+            if (asked) notice.show(tr("Updating the forecast", "Vorhersage wird aktualisiert"), when (Store.getting) { "obs.json" -> tr("Buoy readings", "Messwerte der Bojen"); "warnings.json" -> tr("Warnings", "Warnungen"); "tides.json" -> tr("Tides", "Gezeiten"); else -> tr("Wind, gusts, waves and current", "Wind, Böen, Wellen und Strömung") }, Store.part)
+            return
+        }
+        turn?.cancel(); turn = null; update.rotation = 0f; update.foreground = null
+        if (!asked) return; asked = false; val f = Store.fc
+        when {
+            Store.failed -> notice.show(tr("Couldn't update everything", "Nicht alles aktualisiert"), if (f == null) tr("No connection, and nothing is saved yet.", "Keine Verbindung und noch nichts gespeichert.") else tr("No connection. The saved forecast stays, from ${age(now - f.made)}.", "Keine Verbindung. Die gespeicherte Vorhersage bleibt (${age(now - f.made)})."), sign = "!", color = Palette.amber, stay = 7000)
+            f != null -> notice.show(if (Store.renewed) tr("New forecast", "Neue Vorhersage") else tr("Up to date", "Alles aktuell"), (if (Store.renewed) tr("Made ", "Berechnet ") else tr("No newer forecast yet, this one was made ", "Es gibt noch keine neuere. Berechnet ")) + age(now - f.made) + tr(". Buoys, warnings and tides are fresh.", ". Bojen, Warnungen und Gezeiten sind frisch."), sign = "✓", stay = 5000)
+        }
+    }
     private fun credits() { credit.text = " · NOAA · © OpenStreetMap" + when (sea.base) { "chart" -> " · not for navigation"; "photo" -> " · Esri, Maxar, Earthstar Geographics"; else -> "" } }
     private fun View.edges(l: Int = -1, t: Int = -1, r: Int = -1, b: Int = -1) { val p = layoutParams as FrameLayout.LayoutParams; val o = listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin); if (l >= 0) p.leftMargin = l; if (t >= 0) p.topMargin = t; if (r >= 0) p.rightMargin = r; if (b >= 0) p.bottomMargin = b; if (o != listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin)) layoutParams = p }
     private fun View.high(h: Int) { if (layoutParams.height != h) { layoutParams.height = h; requestLayout() } }
@@ -122,7 +144,7 @@ class MainActivity : Activity() {
     private fun place() {
         if (root.height == 0 || top.height == 0 || head.height == 0) return
         val g = dp(8); val low = (if (wide) 0 else dp(18) + top.height) + bars.bottom; val side = if (wide) dp(380) + bars.left + g else bars.left; val bottom = if (wide) bars.bottom else low
-        controls.edges(side + g, bars.top + g); legend.edges(side + g, bars.top + g + controls.height + dp(4)); head.edges(t = bars.top + g, r = bars.right + g)
+        controls.edges(side + g, bars.top + g); legend.edges(side + g, bars.top + g + controls.height + dp(4)); notice.edges(side + g, bars.top + g + controls.height + legend.height + dp(12)); head.edges(t = bars.top + g, r = bars.right + g)
         panel.edges(if (wide) bars.left + g else 0); panel.setPadding(0, if (wide) dp(8) else 0, 0, bars.bottom)
         foot.edges(side + g, b = bottom + dp(6)); here.edges(r = bars.right + g, b = bottom + g); nowButton.edges(r = bars.right + g + dp(54), b = bottom + g)
         if (!sliding) body.high(if (open) openHeight() else 0)
@@ -142,7 +164,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Places").setItems(all.map { it.first }.toTypedArray()) { _, i -> choose(all[i].second); sea.go(all[i].second) }.show() }
     private fun expired() = Store.fc?.let { now > it.end } ?: false
     private fun ages() {
-        val f = Store.fc; val old = f != null && now - f.made > 15 * HOUR; update.isEnabled = !Store.busy; update.alpha = if (Store.busy) .5f else 1f
+        val f = Store.fc; val old = f != null && now - f.made > 15 * HOUR; updating()
         ageText.text = when { Store.busy -> "Updating…"; f == null -> if (Store.failed) "No connection, nothing saved yet" else "Loading…"; else -> "${if (Store.failed) "Offline ·" else "From"} ${age(now - f.made)}${if (old) ", outdated" else ""}" }
         ageText.setTextColor(if (old || (f == null && Store.failed)) Palette.red else Palette.ink)
     }
@@ -351,8 +373,10 @@ class MainActivity : Activity() {
     private val ended: () -> Unit = { leg = -1; time = 0; all(); if (watching && granted()) watch(); sea.view() }
     private val net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { main.post { if (Store.failed) Store.update(this@MainActivity) } } }
     private val minute = object : Runnable { override fun run() { ages(); if (now - Store.obsMade > 30 * 60_000 && !Store.failed) Store.update(this@MainActivity); if (Store.fc != null && time < Store.first()) all() else if (Nav.on) moment(); main.postDelayed(this, 60_000) } }
-    override fun onStart() { super.onStart(); Store.listeners += changed; Nav.ended = ended; sea.lanes = Prefs.on(this, "lanes"); sea.marks = Prefs.on(this, "marks"); sea.trail = Prefs.on(this, "trail"); if (Nav.on) Nav.fix?.let { sea.me = Spot("My position", it.p.lat, it.p.lon) }; all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
-    override fun onStop() { super.onStop(); play(false); Store.listeners -= changed; Nav.ended = null; main.removeCallbacks(minute); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net); getSystemService(LocationManager::class.java).removeUpdates(listener); turning(false) }
-    @Deprecated("") override fun onBackPressed() { if (open && !wide) slide(false) else if (Nav.on) moveTaskToBack(true) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
+    override fun onStart() { super.onStart(); started = true; if (begun) live(true) }
+    private fun live(on: Boolean) { if (!on) return hide(); Store.listeners += changed; Store.progress = { updating() }; Nav.ended = ended; sea.lanes = Prefs.on(this, "lanes"); sea.marks = Prefs.on(this, "marks"); sea.trail = Prefs.on(this, "trail"); if (Nav.on) Nav.fix?.let { sea.me = Spot("My position", it.p.lat, it.p.lon) }; all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
+    override fun onStop() { super.onStop(); started = false; if (begun) live(false) }
+    private fun hide() { play(false); Store.listeners -= changed; Store.progress = null; turn?.cancel(); turn = null; update.rotation = 0f; Nav.ended = null; main.removeCallbacks(minute); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net); getSystemService(LocationManager::class.java).removeUpdates(listener); turning(false) }
+    @Deprecated("") override fun onBackPressed() { if (begun && open && !wide) slide(false) else if (Nav.on) moveTaskToBack(true) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
     private fun settings() = startActivity(Intent(this, SettingsActivity::class.java))
 }

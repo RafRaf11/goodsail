@@ -107,4 +107,10 @@ class ShotsTest {
     @Test @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi") fun wideRoute() = way("wide")
     @Test fun dark() = all("dark")
     @Test fun light() = all("light")
+    @Test fun updating() {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> if (x.requestURI.path.endsWith("forecast.bin")) Thread.sleep(1500); val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", "light"); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(80); val m = a.get(); val root = m.window.decorView
+        find(root, "Update the forecast")!!.performClick(); settle(4); shot(m, "u1"); settle(60); find(root, "Update the forecast")!!.performClick(); settle(20); shot(m, "u2"); s.stop(0); settle(80); find(root, "Update the forecast")!!.performClick(); settle(20); shot(m, "u3")
+    }
 }
