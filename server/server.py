@@ -8,7 +8,7 @@ FILES = {"forecast.bin": "application/octet-stream", **{n + ".json": "applicatio
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob: https://gis.charttools.noaa.gov "
-       "https://basemap.nationalmap.gov; connect-src 'self' https://gis.charttools.noaa.gov https://basemap.nationalmap.gov; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+       "https://services.arcgisonline.com; connect-src 'self' https://gis.charttools.noaa.gov https://services.arcgisonline.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 
 def version():

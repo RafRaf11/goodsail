@@ -47,11 +47,17 @@ const me = el("div", { id: "me", hidden: true }); me.innerHTML = '<svg viewBox="
 let map, land, ready = false;
 // Roads by kind (motorway, trunk, primary, secondary) and names by level. Same in the app's Sea.kt.
 const ROAD_FROM = [5, 6.5, 8.6, 10.2], ROAD_WIDE = [1.7, 1.5, 1.1, 0.8], NAME_FROM = [5, 8.3, 9.3, 9.8, 11.2, 2, 4.6, 6.2, , 8.8], NAME_SIZE = [14, 13, 12.5, 12, 11.5, 13, 12.5, 12, , 10.5];
-const roadColour = (k) => (isDark() ? ["#A97B3F", "#8C6B40", "#4F6785", "#40546E"] : ["#D08A3C", "#D6A35F", "#B3A88F", "#C3BAA5"])[k], lakeColour = () => (isDark() ? "#0F2036" : "#BFD6E6");
+const roadColour = (k) => (isDark() && S.base === "simple" ? ["#A97B3F", "#8C6B40", "#4F6785", "#40546E"] : ["#D08A3C", "#D6A35F", "#B3A88F", "#C3BAA5"])[k], lakeColour = () => (isDark() ? "#0F2036" : "#BFD6E6");
 const borderColour = () => (isDark() ? "#8E9DB2" : "#8A8272"), seaColour = () => (isDark() ? "#0F2036" : "#CFE0EC"), landColour = () => (isDark() ? "#1D2B3D" : "#E9E4D8"), coast = () => (isDark() ? "#6F8AA8" : "#6B6658");
 
 // From Canada to the south of Mexico; the forecast covers the marked part of it.
 const least = () => Math.max(2.6, Math.log2(innerWidth / 112)), FAR = 4.6; // further out than FAR, only the marked area is shown and not what is in it
+// Satellite: pictures, roads and names come from Esri. Not every place has the finest pictures: then the coarser ones stay.
+const ESRI = "esri://services.arcgisonline.com/ArcGIS/rest/services/", MOST = { simple: 15, chart: 15, photo: 20 }, LABELS = 11; // from LABELS on Esri's names replace the own ones, which also work without a connection
+maplibregl.addProtocol("esri", async ({ url }, { signal }) => {
+  const r = await fetch("https" + url.slice(4) + "?blankTile=false", { signal }).catch((e) => { if (signal.aborted) throw e; }); // a missing picture answers without permission to read it
+  if (!r?.ok) throw new Error("no picture"); return { data: await r.arrayBuffer() };
+});
 function makeMap() {
   map = new maplibregl.Map({
     container: "map", attributionControl: { compact: true, customAttribution: "NOAA · © OpenStreetMap contributors" }, transformRequest: (url) => ({ url: url.replace(/\/tile\/z(\d+)\//, (_, z) => `/tile/${z - 2}/`) }), dragRotate: false, pitchWithRotate: false, touchPitch: false, minZoom: least(), maxZoom: 15,
@@ -61,7 +67,9 @@ function makeMap() {
         chartwide: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 3, maxzoom: 17 },
         chart: { type: "raster", tiles: [location.origin + "/chart/{z}/{x}/{y}.webp"], tileSize: 256, minzoom: 6, maxzoom: 12, bounds: [-121.1, 32.2, -116.95, 34.8], attribution: "Chart: NOAA ENC, not for navigation" },
         chartfine: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 13, maxzoom: 17, bounds: [-121.1, 32.2, -116.95, 34.8] },
-        photo: { type: "raster", tiles: ["https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 16, attribution: "Imagery: USGS" },
+        photo: { type: "raster", tiles: [ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: devicePixelRatio > 1.3 ? 128 : 256, maxzoom: 20, attribution: "Esri, Maxar, Earthstar Geographics" },
+        streets: { type: "raster", tiles: [ESRI + "Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, minzoom: LABELS, maxzoom: 19 },
+        places: { type: "raster", tiles: [ESRI + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, minzoom: LABELS, maxzoom: 19 },
         field: { type: "canvas", canvas: field, animate: false, coordinates: [[B.w, B.n], [B.e, B.n], [B.e, B.s], [B.w, B.s]] },
         land: { type: "geojson", data: S.geo.land, tolerance: 0.2 }, detail: { type: "geojson", data: S.detail, tolerance: 0.3 }, zones: { type: "geojson", data: S.geo.zones }, lines: { type: "geojson", data: S.lines, tolerance: 0.3 },
       },
@@ -69,6 +77,7 @@ function makeMap() {
         { id: "bg", type: "background", paint: { "background-color": seaColour() } },
         { id: "land", type: "fill", source: "land", paint: { "fill-color": landColour() } }, // also under the pictures: they don't reach everywhere
         { id: "photo", type: "raster", source: "photo", layout: { visibility: "none" } },
+        ...["streets", "places"].map((id) => ({ id, type: "raster", source: id, minzoom: LABELS, layout: { visibility: "none" } })),
         { id: "chartwide", type: "raster", source: "chartwide", layout: { visibility: "none" } },
         { id: "chart", type: "raster", source: "chart", layout: { visibility: "none" }, paint: { "raster-fade-duration": 0 } },
         { id: "chartfine", type: "raster", source: "chartfine", minzoom: 11.5, layout: { visibility: "none" } },
@@ -83,7 +92,7 @@ function makeMap() {
   });
   map.touchZoomRotate.disableRotation();
   map.getCanvasContainer().after(over); over.after(me);
-  map.on("error", () => {}); // tiles that can't load without a connection
+  let again = 0; map.on("error", (e) => { if (e.error?.message === "no picture") { clearTimeout(again); again = setTimeout(() => map._update(), 60); } }); // tiles that can't load; the coarser one is only fetched when the map looks again
   map.on("load", () => { ready = true; restyle(); paintField(); });
   map.on("render", drawOver); map.on("dragstart", () => { S.hold = true; });
   map.on("click", tap);
@@ -99,10 +108,10 @@ function restyle() {
   map.setPaintProperty("bg", "background-color", seaColour());
   map.setPaintProperty("land", "fill-color", landColour());
   map.setPaintProperty("coast", "line-color", coast());
-  show("chart", S.base === "chart"); show("chartwide", S.base === "chart"); show("border", S.base === "simple"); map.setPaintProperty("border", "line-color", borderColour()); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
-  for (let k = 0; k < 4; k++) { show("road" + k, S.base === "simple"); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
+  show("chart", S.base === "chart"); show("chartwide", S.base === "chart"); show("border", S.base !== "chart"); map.setPaintProperty("border", "line-color", borderColour()); show("chartfine", S.base === "chart"); for (const id of ["photo", "streets", "places"]) show(id, S.base === "photo"); map.setMaxZoom(MOST[S.base]); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
+  for (let k = 0; k < 4; k++) { show("road" + k, S.base !== "chart"); map.setLayerZoomRange("road" + k, ROAD_FROM[k], S.base === "photo" ? LABELS : 24); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
   for (const [id] of LINES) { show(id, S.marks && S.base !== "chart"); map.setPaintProperty(id, "line-color", lineColour(id)); }
-  map.setPaintProperty("field", "raster-opacity", S.base === "simple" ? 0.85 : S.base === "chart" ? 0.38 : 0.5);
+  map.setPaintProperty("field", "raster-opacity", S.base === "simple" ? 0.85 : S.base === "chart" ? 0.38 : ["interpolate", ["linear"], ["zoom"], 12, 0.5, 14.5, 0]); // close by, the picture itself matters
 }
 const room = () => (innerWidth >= 900 ? { left: 420, top: 20, right: 90, bottom: 20 } : { top: 96, bottom: 180, left: 4, right: 4 }), inArea = (lat, lon) => lat >= B.s && lat <= B.n && lon >= B.w && lon <= B.e;
 const px = (lon) => ((lon - B.w) / (B.e - B.w)) * field.width, py = (lat) => ((my(B.n) - my(lat)) / (my(B.n) - my(B.s))) * field.height;
@@ -142,7 +151,9 @@ function drawOver() {
   const g = over.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); hits = [];
   const e0 = map.project([B.w, B.n]), e1 = map.project([B.e, B.s]), far = map.getZoom() < FAR, bright = isDark() && S.base === "simple" ? "#4FD1C5" : "#0B7A6F";
   if (S.base !== "simple") { g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 4; g.strokeRect(e0.x, e0.y, e1.x - e0.x, e1.y - e0.y); }
-  g.strokeStyle = bright; g.lineWidth = 2; g.setLineDash([7, 5]); g.strokeRect(e0.x, e0.y, e1.x - e0.x, e1.y - e0.y); g.setLineDash([]);
+  g.strokeStyle = bright; g.lineWidth = 2; g.setLineDash([7, 5]);
+  const left = e0.x < -24 ? e0.x + 12 * Math.floor((-24 - e0.x) / 12) : e0.x, top = e0.y < -24 ? e0.y + 12 * Math.floor((-24 - e0.y) / 12) : e0.y; // only what can be seen: thousands of dashes outside take seconds to draw
+  if (left < W && top < H && e1.x > 0 && e1.y > 0) g.strokeRect(left, top, Math.min(e1.x, W + 24) - left, Math.min(e1.y, H + 24) - top); g.setLineDash([]);
   me.hidden = !S.me; if (S.me) { const q = map.project([S.me.lon, S.me.lat]); me.style.transform = `translate(${q.x}px,${q.y}px)`; }
   if (!S.fc) return;
   const n = S.fc.hour(shown()), night = isDark() && S.base === "simple", labels = [], ink = "#0B1626", halo = "rgba(255,255,255,.9)";
@@ -169,7 +180,7 @@ function drawOver() {
 
   // Cities and road numbers on land; the closer, the more. The chart has its own, up to the Mexican border.
   for (const [name, lat, lon, level] of S.names) {
-    if (zoom < NAME_FROM[level] || (S.base === "chart" && lat > B.s)) continue;
+    if (zoom < NAME_FROM[level] || (S.base === "chart" && lat > B.s) || (S.base === "photo" && zoom >= LABELS)) continue;
     const q = map.project([lon, lat]); if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue;
     g.font = `600 ${NAME_SIZE[level]}px system-ui,sans-serif`; const w = g.measureText(name).width + 8; if (!free(q.x - w / 2, q.y - 9, w, 18)) continue;
     g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
@@ -246,13 +257,22 @@ function drawMarks(g, W, H, free, text, labels) {
 }
 const markName = (m) => m.name || m.text[0].split(/[:.,]/)[0];
 // Shipping lanes and restricted areas in the magenta of nautical charts. Hatched: only with permission. Dashed: may be closed. Dotted: passing is fine. Same in the app's Sea.kt.
+/** The part of a shape within the view and a margin; far beyond it, outlines and dashes would take seconds. */
+function clipTo(p, W, H, m = 30) {
+  for (const d of [([x]) => x + m, ([x]) => W + m - x, ([, y]) => y + m, ([, y]) => H + m - y]) {
+    const o = []; let a = p[p.length - 1]; if (!a) return p;
+    for (const b of p) { const u = d(a), v = d(b); if (u >= 0 !== v >= 0) { const f = u / (u - v); o.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]); } if (v >= 0) o.push(b); a = b; }
+    p = o;
+  }
+  return p;
+}
 function drawAreas(g, W, H, ink) {
   const o = map.project([0, 0]), x1 = map.project([1, 0]).x - o.x, mile = x1 / 60 / Math.cos((33.5 * Math.PI) / 180), near = mile >= 4, at = ([x, y]) => map.project([x, y]);
   g.save(); g.lineJoin = "round"; g.lineCap = "butt"; g.strokeStyle = g.fillStyle = ink;
   for (const a of S.areas.list) {
     if (a.k === "wide" || (!near && (a.k === "rig" || a.k === "note"))) continue; const p = at([a.x0, a.y1]), q = at([a.x1, a.y0]); if (q.x < 0 || q.y < 0 || p.x > W || p.y > H) continue;
     if (a.k === "rig") { const c = at(a.p); g.fillStyle = "#0B1626"; g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.beginPath(); g.rect(c.x - 4, c.y - 4, 8, 8); g.fill(); g.stroke(); g.strokeStyle = g.fillStyle = ink; continue; }
-    g.beginPath(); for (const r of a.r) { r.forEach((v, i) => { const c = at(v); i ? g.lineTo(c.x, c.y) : g.moveTo(c.x, c.y); }); g.closePath(); }
+    g.beginPath(); for (const r of a.r) { const c = clipTo(r.map((v) => { const c = at(v); return [c.x, c.y]; }), W, H); if (c.length < 3) continue; c.forEach((v, i) => (i ? g.lineTo(...v) : g.moveTo(...v))); g.closePath(); }
     const tint = { lane: 0.12, zone: 0.3, prec: 0.1, closed: 0.12 }[a.k]; if (tint) { g.globalAlpha = tint; g.fill("evenodd"); }
     g.globalAlpha = 0.9;
     if (near || a.k === "closed" || a.k === "limited") { g.lineWidth = a.k === "closed" ? 1.8 : 1.3; g.setLineDash({ closed: [], note: [1.5, 4], limited: [6, 4] }[a.k] ?? [9, 5]); if (a.k !== "zone") g.stroke(); g.setLineDash([]); }
@@ -533,7 +553,7 @@ function navRest() {
   box.replaceChildren(...out); box.scrollTop = y;
 }
 function drawAim(g, ink) {
-  const { aim, arrived } = C.guide(R.way, S.me); if (arrived) return; const a = map.project([S.me.lon, S.me.lat]), b = map.project([aim.lon, aim.lat]), path = () => { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); };
+  const { aim, arrived } = C.guide(R.way, S.me); if (arrived) return; const a = map.project([S.me.lon, S.me.lat]), b = map.project([aim.lon, aim.lat]), f = Math.min(1, 6000 / (Math.hypot(b.x - a.x, b.y - a.y) || 1)), path = () => { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f); };
   g.save(); g.lineCap = "round"; g.setLineDash([2, 9]); path(); g.strokeStyle = "#fff"; g.lineWidth = 8; g.stroke(); path(); g.strokeStyle = "#1769E0"; g.lineWidth = 4.5; g.stroke(); g.restore();
   g.beginPath(); g.arc(b.x, b.y, 7, 0, 7); g.fillStyle = "#fff"; g.fill(); g.strokeStyle = "#1769E0"; g.lineWidth = 4; g.stroke();
 }

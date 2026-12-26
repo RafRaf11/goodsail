@@ -68,6 +68,13 @@ class ShotsTest {
         val b = Store.geo(c).chart.signs.first { it.name.startsWith("Newport Harbor") && it.icon == "safe" }; Sea.zoom = 14.0; sea.go(Spot("", b.lat, b.lon)); sea.onTap(Spot(b.title, b.lat, b.lon, null, b)); settle(5); shot(m, "$theme-c6tap"); find(root, "Show more or less")?.performClick(); settle(20); shot(m, "$theme-c7panel"); a.pause().stop().destroy()
         val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); scroll(q.get().window.decorView)!!.scrollTo(0, 3000); settle(4); shot(q.get(), "$theme-c8settings"); q.pause().stop().destroy(); s.stop(0)
     }
+    @Test fun hybrid() {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", "dark"); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        val sea = sea(root)!!; sea.base = "photo"; for ((n, z) in listOf("h1" to 10.0, "h2" to 13.0, "h3" to 18.5, "h4" to 20.8)) { Sea.zoom = z; sea.go(Spot("", if (n == "h4") 33.342 else 33.604, if (n == "h4") -118.327 else -117.893)); shot(m, "photo-$n") }; a.pause().stop().destroy(); s.stop(0)
+    }
     @Test fun lightChart() = chart("light")
     @Test fun darkChart() = chart("dark")
     private fun scroll(v: View): android.widget.ScrollView? = if (v is android.widget.ScrollView) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { scroll(v.getChildAt(it)) } else null

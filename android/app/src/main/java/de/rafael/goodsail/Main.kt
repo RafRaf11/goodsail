@@ -112,9 +112,9 @@ class MainActivity : Activity() {
     }
     private fun styles() = android.widget.PopupMenu(this, head.getChildAt(1)).run {
         BASES.forEachIndexed { i, (k, n) -> menu.add(1, i, i, n).isChecked = k == sea.base }; menu.setGroupCheckable(1, true, true)
-        setOnMenuItemClickListener { sea.base = BASES[it.itemId].first; Prefs.set(this@MainActivity, "base", sea.base); credits(); sea.invalidate(); true }; show()
+        setOnMenuItemClickListener { sea.base = BASES[it.itemId].first; sea.fling(); Prefs.set(this@MainActivity, "base", sea.base); credits(); sea.invalidate(); true }; show()
     }
-    private fun credits() { credit.text = " · NOAA · © OpenStreetMap" + when (sea.base) { "chart" -> " · not for navigation"; "photo" -> " · USGS"; else -> "" } }
+    private fun credits() { credit.text = " · NOAA · © OpenStreetMap" + when (sea.base) { "chart" -> " · not for navigation"; "photo" -> " · Esri, Maxar, Earthstar Geographics"; else -> "" } }
     private fun View.edges(l: Int = -1, t: Int = -1, r: Int = -1, b: Int = -1) { val p = layoutParams as FrameLayout.LayoutParams; val o = listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin); if (l >= 0) p.leftMargin = l; if (t >= 0) p.topMargin = t; if (r >= 0) p.rightMargin = r; if (b >= 0) p.bottomMargin = b; if (o != listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin)) layoutParams = p }
     private fun View.high(h: Int) { if (layoutParams.height != h) { layoutParams.height = h; requestLayout() } }
     private fun openHeight() = max(0, root.height - bars.top - dp(8) - top.height - dp(if (wide) 16 else 18) - bars.bottom)
