@@ -1,5 +1,6 @@
 package de.rafael.goodsail
 
+import android.content.Context
 import android.Manifest
 import android.app.Activity
 import android.os.Build
@@ -44,15 +45,17 @@ class SettingsActivity : Activity() {
     }
     override fun onRequestPermissionsResult(c: Int, p: Array<String>, r: IntArray) = fill()
     private fun toggle(s: String, k: String, usable: Boolean) = box.addView(Switch(this).apply { text = s; textSize = 15.5f; setTextColor(if (usable) Palette.ink else Palette.mute); minHeight = dp(48); isChecked = usable && Prefs.on(context, k); isEnabled = usable; setOnCheckedChangeListener { _, on -> Prefs.set(context, k, if (on) "yes" else "no"); Alerts.plan(context) } }, LinearLayout.LayoutParams(-1, -2))
-    /** One limit with a field per unit; typing in one changes the other. */
-    private fun limit(name: String, key: String, v: Double, a: String, b: String, f: Double, digits: Int) {
-        fun plain(x: Double) = if (x % 1.0 == 0.0) r(x) else r(x, 1)
-        var own = false
-        fun field(x: String, unit: String) = EditText(this).apply { setText(x); textSize = 17f; setTextColor(Palette.ink); gravity = Gravity.CENTER; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL; contentDescription = "$name in $unit"; background = round(Palette.card, 10); isSingleLine = true; layoutParams = LinearLayout.LayoutParams(dp(68), dp(48)) }
-        val x = field(plain(v), a); val y = field(r(v * f, digits), b)
-        fun link(from: EditText, to: EditText, g: (Double) -> Pair<Double, String>) = from.addTextChangedListener(object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, p: Int, c: Int, n: Int) {}; override fun onTextChanged(s: CharSequence?, p: Int, c: Int, n: Int) {}
-            override fun afterTextChanged(e: Editable) { if (own) return; val q = e.toString().replace(',', '.').toDoubleOrNull() ?: return; val (kn, other) = g(q); own = true; to.setText(other); own = false; if (kn > 0 && kn < 100) Prefs.set(this@SettingsActivity, key, kn.toString()) } })
-        link(x, y) { it to r(it * f, digits) }; link(y, x) { q -> (round(q / f * 10) / 10).let { it to plain(it) } }
-        box.addView(row(tv(name, 16f).grow(), x, tv(" $a", 15f, false, Palette.mute).apply { width = dp(38) }, y, tv(" $b", 15f, false, Palette.mute).apply { width = dp(50) }).apply { setPadding(0, dp(4), 0, dp(4)) })
-    }
+    private fun limit(name: String, key: String, v: Double, a: String, b: String, f: Double, digits: Int) = box.addView(twoFields(name, v, a, b, f, digits) { if (it > 0 && it < 100) Prefs.set(this, key, it.toString()) })
+}
+
+/** One value with a field per unit; typing in one changes the other. */
+fun Context.twoFields(name: String, v: Double, a: String, b: String, f: Double, digits: Int, save: (Double) -> Unit): LinearLayout {
+    fun plain(x: Double) = if (x % 1.0 == 0.0) r(x) else r(x, 1)
+    var own = false
+    fun field(x: String, unit: String) = EditText(this).apply { setText(x); textSize = 17f; setTextColor(Palette.ink); gravity = Gravity.CENTER; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL; contentDescription = "$name in $unit"; background = round(Palette.card, 10); isSingleLine = true; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE; layoutParams = LinearLayout.LayoutParams(dp(68), dp(48)) }
+    val x = field(plain(v), a); val y = field(r(v * f, digits), b)
+    fun link(from: EditText, to: EditText, g: (Double) -> Pair<Double, String>) = from.addTextChangedListener(object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, p: Int, c: Int, n: Int) {}; override fun onTextChanged(s: CharSequence?, p: Int, c: Int, n: Int) {}
+        override fun afterTextChanged(e: Editable) { if (own) return; val q = e.toString().replace(',', '.').toDoubleOrNull() ?: return; val (kn, other) = g(q); own = true; to.setText(other); own = false; save(kn) } })
+    link(x, y) { it to r(it * f, digits) }; link(y, x) { q -> (round(q / f * 10) / 10).let { it to plain(it) } }
+    return row(tv(name, 16f).grow(), x, tv(" $a", 15f, false, Palette.mute).apply { width = dp(38) }, y, tv(" $b", 15f, false, Palette.mute).apply { width = dp(50) }).apply { setPadding(0, dp(4), 0, dp(4)) }
 }

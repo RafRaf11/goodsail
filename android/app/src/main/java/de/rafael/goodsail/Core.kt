@@ -178,6 +178,108 @@ class Buoy(val id: String, val name: String, val lat: Double, val lon: Double, v
 fun miles(a: Double, b: Double, c: Double, d: Double): Double { val s = sin((c - a) * DEG / 2).pow(2) + cos(a * DEG) * cos(c * DEG) * sin((d - b) * DEG / 2).pow(2); return 2 * 3440.065 * asin(sqrt(s)) }
 fun spotName(lat: Double, lon: Double): String { fun m(x: Double, p: String, q: String): String { val t = (abs(x) * 600).roundToLong(); return "${t / 600}° ${r(t % 600 / 10.0, 1)}′ ${if (x < 0) q else p}" }; return "${m(lat, "N", "S")}, ${m(lon, "E", "W")}" }
 
+// ---- route check ---- same rules and numbers as in core.js
+const val SHALLOW = 10; private const val NEAR = 1.0; private const val HARD = 400.0
+class Point(val lat: Double, val lon: Double)
+fun miles(a: Point, b: Point) = miles(a.lat, a.lon, b.lat, b.lon)
+/** A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400. So there is always a way,
+ *  also out of a harbour that is narrower than the grid; what's left of it on land is reported by [voyage]. */
+class Way(private val land: (Double, Double) -> Boolean, private val depth: (Double, Double) -> Int?, rings: List<Ring> = emptyList()) {
+    private val s = 32.3; private val w = -121.02; private val ny = 488; private val nx = 674; private val dy = .005; private val dx = .006
+    private val c = ByteArray(ny * nx); private val looks = arrayOf(.5 to .5, .1 to .1, .1 to .9, .9 to .1, .9 to .9)   // where a square is looked at
+    init { for (g in rings) if (g.e - g.w < .01 && g.n - g.s < .01) { val j = floor(((g.s + g.n) / 2 - s) / dy).toInt(); val i = floor(((g.w + g.e) / 2 - w) / dx).toInt(); if (j in 0 until ny && i in 0 until nx) mark(j * nx + i, 2) } }   // rocks can lie between the points looked at
+    private fun mark(k: Int, bit: Int) { c[k] = (c[k].toInt() or bit).toByte() }
+    private fun blocked(j: Int, i: Int): Boolean {
+        if (j < 0 || i < 0 || j >= ny || i >= nx) return false; val k = j * nx + i
+        if (c[k].toInt() and 3 == 0) mark(k, if (looks.any { (y, x) -> val lat = s + (j + y) * dy; val lon = w + (i + x) * dx; land(lat, lon) || (depth(lat, lon) ?: SHALLOW) < SHALLOW }) 2 else 1)
+        return c[k].toInt() and 2 != 0
+    }
+    private fun cost(j: Int, i: Int): Double {
+        if (j < 0 || i < 0 || j >= ny || i >= nx) return HARD; val k = j * nx + i
+        if (c[k].toInt() and 12 == 0) mark(k, if ((-2..2).any { y -> (-2..2).any { x -> blocked(j + y, i + x) } }) 8 else 4)
+        return if (blocked(j, i)) HARD else if (c[k].toInt() and 8 != 0) 2.0 else 1.0
+    }
+    /** Miles times cost along the straight line; stops counting above [most]. */
+    private fun straight(a: Point, b: Point, most: Double = Double.MAX_VALUE): Double {
+        val nm = miles(a, b); val n = max(1, ceil(nm / .15).toInt()); var sum = 0.0; var k = 0
+        while (k < n && sum <= most) { val f = (k + .5) / n; sum += cost(floor((a.lat + (b.lat - a.lat) * f - s) / dy).toInt(), floor((a.lon + (b.lon - a.lon) * f - w) / dx).toInt()) * nm / n; k++ }
+        return sum
+    }
+    /** The points of the way from a to b, both included. */
+    fun find(a: Point, b: Point): List<Point> {
+        fun at(p: Point) = floor((p.lat - s) / dy).toInt().coerceIn(0, ny - 1) * nx + floor((p.lon - w) / dx).toInt().coerceIn(0, nx - 1)
+        val from = at(a); val to = at(b); val h = dy * 60; val v = dx * 60 * cos(33.5 * DEG); val tj = to / nx; val ti = to % nx
+        val g = DoubleArray(ny * nx) { Double.MAX_VALUE }; val back = IntArray(ny * nx) { -1 }; val shut = BooleanArray(ny * nx); val q = Heap()
+        fun left(j: Int, i: Int) = hypot((j - tj) * h, (i - ti) * v)
+        g[from] = 0.0; q.push(left(from / nx, from % nx), from)
+        while (q.n > 0) {
+            val k = q.pop(); if (k == to) break; if (shut[k]) continue; shut[k] = true; val j = k / nx; val i = k % nx; val here = cost(j, i)
+            for (y in -1..1) for (x in -1..1) { val jj = j + y; val ii = i + x; if (x == 0 && y == 0 || jj < 0 || ii < 0 || jj >= ny || ii >= nx) continue; val m = jj * nx + ii; if (shut[m]) continue
+                val d = g[k] + hypot(y * h, x * v) * (if (x != 0 && y != 0 && (blocked(jj, i) || blocked(j, ii))) HARD else (here + cost(jj, ii)) / 2); if (d < g[m]) { g[m] = d; back[m] = k; q.push(d + left(jj, ii), m) } }
+        }
+        val p = ArrayList<Point>(); p += b; var k = back[to]; while (k >= 0 && k != from) { p += Point(s + (k / nx + .5) * dy, w + (k % nx + .5) * dx); k = back[k] }; p += a; p.reverse()
+        // Straight pieces as long as they cost hardly more than the steps they replace. The 3 is less than one look at land costs.
+        val sum = DoubleArray(p.size); for (i in 1 until p.size) sum[i] = sum[i - 1] + straight(p[i - 1], p[i])
+        val out = arrayListOf(p[0]); var i = 0
+        while (i < p.size - 1) { var j = p.size - 1; while (j > i + 1) { val old = sum[j] - sum[i]; val most = old + min(3.0, .5 + old * .02); if (straight(p[i], p[j], most) <= most) break; j-- }; out += p[j]; i = j }
+        return out
+    }
+}
+private class Heap {
+    var n = 0; private var k = DoubleArray(1024); private var v = IntArray(1024)
+    fun push(key: Double, x: Int) { if (n == k.size) { k = k.copyOf(2 * n); v = v.copyOf(2 * n) }; var i = n++; while (i > 0) { val p = (i - 1) shr 1; if (k[p] <= key) break; k[i] = k[p]; v[i] = v[p]; i = p }; k[i] = key; v[i] = x }
+    fun pop(): Int { val out = v[0]; n--; if (n > 0) { val key = k[n]; val x = v[n]; var i = 0; while (true) { var c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && k[c + 1] < k[c]) c++; if (k[c] >= key) break; k[i] = k[c]; v[i] = v[c]; i = c }; k[i] = key; v[i] = x }; return out }
+}
+fun course(a: Point, b: Point) = (atan2((b.lon - a.lon) * cos((a.lat + b.lat) / 2 * DEG), b.lat - a.lat) / DEG + 360) % 360
+fun long(way: List<Point>) = way.zipWithNext { a, b -> miles(a, b) }.sum()
+/** One hour under way: where, which way the boat heads, miles and hours since the departure. */
+class Stop(val lat: Double, val lon: Double, val head: Double, val nm: Double, val h: Double)
+fun along(way: List<Point>, nm: Double, h: Double = 0.0): Stop {
+    var left = nm
+    for (i in 1 until way.size) { val a = way[i - 1]; val b = way[i]; val d = miles(a, b); if (left <= d || i == way.size - 1) { val f = if (d > 0) min(1.0, left / d) else 1.0; return Stop(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f, course(a, b), nm, h) }; left -= d }
+    return Stop(way[0].lat, way[0].lon, 0.0, nm, h)
+}
+/** One stop for each hour under way and one for the arrival. */
+fun stops(way: List<Point>, speed: Double): List<Stop> { val nm = long(way); val h = nm / speed; val out = ArrayList<Stop>(); var k = 0; while (k < h - .1) { out += along(way, k * speed, k.toDouble()); k++ }; out += along(way, nm, h); return out }
+class Danger(val land: Double = 0.0, val shallow: Int? = null)
+/** Land and shallow water more than a mile away from both ends. The harbours themselves are left to the chart. */
+fun hazards(way: List<Point>, land: (Double, Double) -> Boolean, depth: (Double, Double) -> Int?): Danger {
+    val nm = long(way); var on = 0.0; var least: Int? = null; var d = NEAR
+    while (d <= nm - NEAR) { val p = along(way, d); if (land(p.lat, p.lon)) on += .1 else { val ft = depth(p.lat, p.lon); if (ft != null && ft < SHALLOW && (least == null || ft < least)) least = max(0, ft) }; d += .1 }
+    return Danger(on, least)
+}
+/** How the wind comes in: 0 from ahead, 180 from behind. */
+fun windAngle(head: Double, wdir: Double?) = wdir?.let { abs((it - head + 540) % 360 - 180) }
+fun pointOfSail(a: Double?) = when { a == null -> ""; a < 40 -> "against the wind"; a < 70 -> "close-hauled"; a < 110 -> "beam reach"; a < 155 -> "broad reach"; else -> "running" }
+class Leg(val s: Stop, val t: Long, val v: Hour, val rating: Rating, val day: Boolean) { val angle = windAngle(s.head, v.wdir); val level get() = rating.level }
+class Voyage(val dep: Long, val arrive: Long, val rating: Rating, val legs: List<Leg>) {
+    val level get() = rating.level
+    private fun most(f: (Hour) -> Double?) = legs.mapNotNull { f(it.v) }.maxOrNull()
+    val wind = most { it.wind }; val gust = most { it.gust }; val wave = most { it.wave }; val ahead = legs.count { (it.angle ?: 180.0) < 40 && (it.v.wind ?: 0.0) >= 5 }
+}
+private val ORDER = intArrayOf(2, 0, 1, 3)   // by level: good, then caution, then no rating, then bad
+private fun dark(legs: List<Leg>): String {
+    val d = legs.indexOfFirst { it.day }; if (d < 0) return "in the dark all the way"; val n = legs.withIndex().indexOfFirst { (i, l) -> i > d && !l.day }
+    val p = listOfNotNull(if (d > 0) "until ${clock(legs[d].t)}" else null, if (n > 0) "from ${clock(legs[n].t)}" else null); return if (p.isEmpty()) "" else "in the dark " + p.joinToString(" and ")
+}
+/** The whole trip for one departure. [at] gives the values and warnings there and then. */
+fun voyage(list: List<Stop>, dep: Long, end: Long, at: (Stop, Long) -> Pair<Hour, List<Warning>>, limits: Limits, danger: Danger = Danger()): Voyage {
+    val legs = list.map { s -> val t = dep + (s.h * HOUR).roundToLong(); val (v, w) = at(s, t); Leg(s, t, v, rate(v, w, limits), daylight(t, s.lat, s.lon)) }
+    val arrive = legs.last().t; val worst = legs.reduce { a, b -> if (ORDER[b.level] > ORDER[a.level]) b else a }; val night = dark(legs); val why = ArrayList<String>(); var level = worst.level
+    if (arrive > end) { why += "the forecast ends before you arrive"; if (level != BAD) level = NONE }
+    if (danger.land > .25) { why += "the way crosses land for ${Both.far(danger.land)}"; level = BAD }
+    if (worst.level != GOOD && !(arrive > end && worst.level == NONE)) { val same = legs.filter { it.level == worst.level }; val a = clock(same[0].t); val b = clock(same.last().t); why += "${if (a == b) "at $a" else "between $a and $b"}: ${worst.rating.why.joinToString(", ")}" }
+    if (danger.shallow != null) { why += "shallow water on the way, about ${Both.depth(danger.shallow.toDouble())}"; if (level == GOOD) level = CARE }
+    if (night.isNotEmpty()) { why += night; if (level == GOOD) level = CARE }
+    if (why.isEmpty()) why += "wind, gusts and waves stay within your limits all the way"
+    return Voyage(dep, arrive, Rating(level, why), legs)
+}
+/** The best departure: good before caution before no rating before bad, then daylight, then close to the chosen time. */
+fun best(slots: List<Slot>, t: Long): Slot = slots.minWith(compareBy({ ORDER[it.level] }, { !it.day }, { abs(it.t - t) }))
+fun lasts(h: Double): String { val m = (h * 60).roundToInt(); return if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60} min" else "" }
+/** A name for the heading: a tapped spot only has its position as a name. */
+val Spot.short get() = if (name.first().isDigit()) "map spot" else name
+
 // ---- map projection: the whole world is 0..1 ----
 fun mx(lon: Double) = (lon + 180) / 360
 fun my(lat: Double) = .5 - ln(tan(PI / 4 + lat * DEG / 2)) / (2 * PI)

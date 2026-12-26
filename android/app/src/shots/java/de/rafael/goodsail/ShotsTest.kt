@@ -38,6 +38,19 @@ class ShotsTest {
         Sea.zoom = 6.0; Sea.cx = mx(-110.0); Sea.cy = my(24.0); sea.fling(); sea.onTap(Spot("Off Cabo", 22.5, -110.0)); shot(m, "$theme-8photocabo"); sea.base = "simple"
         a.pause().stop().destroy(); val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); shot(q.get(), "$theme-6settings"); q.pause().stop().destroy(); s.stop(0)
     }
+    private fun way(theme: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView; fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        fun tap(d: String) { (find(root, d) ?: if (theme == "wide" && d == "Show more or less") return else error("no $d")).performClick(); settle(20) }; fun says() = println("$theme: " + listOf(Prefs.spot(c, "from")?.name, Prefs.spot(c, "to")?.name) + " " + texts(root).filter { it.length > 7 })
+        val sea = sea(root)!!; sea.onTap(PLACES[3]); settle(4); if (find(root, "Route from here") == null) tap("Show more or less"); shot(m, "$theme-r1entry"); tap("Route from here"); says(); shot(m, "$theme-r2from"); tap("Show more or less"); sea.onTap(PLACES[8]); settle(8); says(); shot(m, "$theme-r3map")
+        sea.onTap(PLACES[12]); settle(4); says(); tap("Show more or less"); shot(m, "$theme-r4panel"); fun scroll(v: View): android.widget.ScrollView? = if (v is android.widget.ScrollView) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { scroll(v.getChildAt(it)) } else null
+        scroll(root)!!.scrollTo(0, 2400); settle(4); shot(m, "$theme-r5legs"); (find(root, "Boat speed in kn") as android.widget.EditText).setText("7"); settle(4); says(); tap("Show more or less"); sea.onLeg(3); settle(6); says(); shot(m, "$theme-r6leg"); tap("Close the route"); says(); a.pause().stop().destroy(); s.stop(0)
+    }
+    private fun texts(v: View): List<String> = if (v.visibility != View.VISIBLE) emptyList() else if (v is android.widget.TextView) listOf(v.text.toString()) else if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) } else emptyList()
+    @Test fun darkRoute() = way("dark")
+    @Test fun lightRoute() = way("light")
+    @Test @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi") fun wideRoute() = way("wide")
     @Test fun dark() = all("dark")
     @Test fun light() = all("light")
 }

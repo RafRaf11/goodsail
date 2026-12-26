@@ -179,6 +179,108 @@ export function age(ms) {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
 }
 
+// ---- route check ---- same rules and numbers as in the app's Core.kt
+// A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400. So there is always a way,
+// also out of a harbour that is narrower than the grid; what's left of it on land is reported by voyage().
+export const GRID = { s: 32.3, w: -121.02, ny: 488, nx: 674, dy: 0.005, dx: 0.006 }, SHALLOW = 10, NEAR = 1, HARD = 400;
+const SPOTS = [[0.5, 0.5], [0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]; // where a square is looked at
+export class Way {
+  constructor(land, depth, features = []) {
+    this.land = land; this.depth = depth; this.c = new Uint8Array(GRID.ny * GRID.nx);
+    // Rocks and islets can lie between the points looked at.
+    for (const f of features) for (const g of f.geometry.coordinates) { let w = 999, e = -999, s = 99, n = -99; for (const [x, y] of g) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+      if (e - w < 0.01 && n - s < 0.01) { const j = Math.floor(((s + n) / 2 - GRID.s) / GRID.dy), i = Math.floor(((w + e) / 2 - GRID.w) / GRID.dx); if (j >= 0 && i >= 0 && j < GRID.ny && i < GRID.nx) this.c[j * GRID.nx + i] |= 2; } }
+  }
+  blocked(j, i) {
+    if (j < 0 || i < 0 || j >= GRID.ny || i >= GRID.nx) return false;
+    const k = j * GRID.nx + i;
+    if (!(this.c[k] & 3)) { let hit = false; for (const [y, x] of SPOTS) { const lat = GRID.s + (j + y) * GRID.dy, lon = GRID.w + (i + x) * GRID.dx, d = this.depth?.feet(lat, lon); if (this.land(lon, lat) || (d != null && d < SHALLOW)) { hit = true; break; } } this.c[k] |= hit ? 2 : 1; }
+    return (this.c[k] & 2) > 0;
+  }
+  cost(j, i) {
+    if (j < 0 || i < 0 || j >= GRID.ny || i >= GRID.nx) return HARD;
+    const k = j * GRID.nx + i;
+    if (!(this.c[k] & 12)) { let near = false; for (let y = -2; y <= 2 && !near; y++) for (let x = -2; x <= 2; x++) if (this.blocked(j + y, i + x)) { near = true; break; } this.c[k] |= near ? 8 : 4; }
+    return this.blocked(j, i) ? HARD : this.c[k] & 8 ? 2 : 1;
+  }
+  // Miles times cost along the straight line; stops counting above `most`.
+  straight(a, b, most = Infinity) {
+    const nm = miles(a, b), n = Math.max(1, Math.ceil(nm / 0.15)); let s = 0;
+    for (let k = 0; k < n && s <= most; k++) { const f = (k + 0.5) / n; s += (this.cost(Math.floor((a.lat + (b.lat - a.lat) * f - GRID.s) / GRID.dy), Math.floor((a.lon + (b.lon - a.lon) * f - GRID.w) / GRID.dx)) * nm) / n; }
+    return s;
+  }
+  // The points of the way from a to b, both included.
+  find(a, b) {
+    const { ny, nx, dy, dx, s, w } = GRID, at = (p) => Math.min(ny - 1, Math.max(0, Math.floor((p.lat - s) / dy))) * nx + Math.min(nx - 1, Math.max(0, Math.floor((p.lon - w) / dx)));
+    const from = at(a), to = at(b), h = dy * 60, v = dx * 60 * Math.cos((33.5 * Math.PI) / 180), tj = Math.floor(to / nx), ti = to % nx;
+    const g = new Float64Array(ny * nx).fill(Infinity), back = new Int32Array(ny * nx).fill(-1), shut = new Uint8Array(ny * nx), q = new Heap(), left = (j, i) => Math.hypot((j - tj) * h, (i - ti) * v);
+    g[from] = 0; q.push(left(Math.floor(from / nx), from % nx), from);
+    while (q.n) {
+      const k = q.pop(); if (k === to) break; if (shut[k]) continue; shut[k] = 1;
+      const j = Math.floor(k / nx), i = k % nx, c = this.cost(j, i);
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+        const jj = j + y, ii = i + x, m = jj * nx + ii; if ((!x && !y) || jj < 0 || ii < 0 || jj >= ny || ii >= nx || shut[m]) continue;
+        const d = g[k] + Math.hypot(y * h, x * v) * (x && y && (this.blocked(jj, i) || this.blocked(j, ii)) ? HARD : (c + this.cost(jj, ii)) / 2); if (d < g[m]) { g[m] = d; back[m] = k; q.push(d + left(jj, ii), m); }
+      }
+    }
+    const p = [b]; for (let k = back[to]; k >= 0 && k !== from; k = back[k]) p.push({ lat: s + (Math.floor(k / nx) + 0.5) * dy, lon: w + ((k % nx) + 0.5) * dx }); p.push(a); p.reverse();
+    // Straight pieces as long as they cost hardly more than the steps they replace. The 3 is less than one look at land costs.
+    const sum = [0]; for (let i = 1; i < p.length; i++) sum.push(sum[i - 1] + this.straight(p[i - 1], p[i]));
+    const out = [p[0]]; for (let i = 0; i < p.length - 1; ) { let j = p.length - 1; for (; j > i + 1; j--) { const c = sum[j] - sum[i], most = c + Math.min(3, 0.5 + c * 0.02); if (this.straight(p[i], p[j], most) <= most) break; } out.push(p[j]); i = j; }
+    return out;
+  }
+}
+class Heap {
+  k = []; v = []; get n() { return this.k.length; }
+  push(k, v) { let i = this.k.length; this.k.push(k); this.v.push(v); while (i) { const p = (i - 1) >> 1; if (this.k[p] <= k) break; this.k[i] = this.k[p]; this.v[i] = this.v[p]; i = p; } this.k[i] = k; this.v[i] = v; }
+  pop() { const out = this.v[0], k = this.k.pop(), v = this.v.pop(), n = this.k.length; if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && this.k[c + 1] < this.k[c]) c++; if (this.k[c] >= k) break; this.k[i] = this.k[c]; this.v[i] = this.v[c]; i = c; } this.k[i] = k; this.v[i] = v; } return out; }
+}
+export const course = (a, b) => ((Math.atan2((b.lon - a.lon) * Math.cos(((a.lat + b.lat) / 2 * Math.PI) / 180), b.lat - a.lat) * 180) / Math.PI + 360) % 360;
+export const long = (way) => way.slice(1).reduce((s, p, i) => s + miles(way[i], p), 0);
+// Where the boat is `nm` miles after the start, and which way it heads.
+export function along(way, nm) {
+  for (let i = 1; i < way.length; i++) {
+    const a = way[i - 1], b = way[i], d = miles(a, b);
+    if (nm <= d || i === way.length - 1) { const f = d ? Math.min(1, nm / d) : 1; return { lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f, head: course(a, b), nm }; }
+    nm -= d;
+  }
+}
+// One stop for each hour under way and one for the arrival. h: hours since the departure.
+export function stops(way, speed) {
+  const nm = long(way), h = nm / speed, out = [];
+  for (let k = 0; k < h - 0.1; k++) out.push({ ...along(way, k * speed), nm: k * speed, h: k });
+  out.push({ ...along(way, nm), nm, h }); return out;
+}
+// Land and shallow water more than a mile away from both ends. The harbours themselves are left to the chart.
+export function hazards(way, land, depth) {
+  const nm = long(way); let onLand = 0, least = null;
+  for (let d = NEAR; d <= nm - NEAR; d += 0.1) { const p = along(way, d); if (land(p.lon, p.lat)) onLand += 0.1; else { const ft = depth?.feet(p.lat, p.lon); if (ft != null && ft < SHALLOW && (least == null || ft < least)) least = Math.max(0, ft); } }
+  return { land: onLand, shallow: least };
+}
+// How the wind comes in: 0 from ahead, 180 from behind.
+export const windAngle = (head, wdir) => (wdir == null ? null : Math.abs(((wdir - head + 540) % 360) - 180));
+export const pointOfSail = (a) => (a == null ? "" : a < 40 ? "against the wind" : a < 70 ? "close-hauled" : a < 110 ? "beam reach" : a < 155 ? "broad reach" : "running");
+const ORDER = [2, 0, 1, 3]; // by level: good, then caution, then no rating, then bad
+function dark(legs) {
+  const d = legs.findIndex((l) => l.day), n = legs.findIndex((l, i) => i > d && !l.day), p = []; if (d < 0) return "in the dark all the way";
+  if (d > 0) p.push("until " + timeText(legs[d].t)); if (n > 0) p.push("from " + timeText(legs[n].t)); return p.length ? "in the dark " + p.join(" and ") : "";
+}
+// The whole trip for one departure. at(stop, t) gives { v, warnings } there and then.
+export function voyage(list, dep, end, at, limits, danger = { land: 0, shallow: null }) {
+  const legs = list.map((s) => { const t = dep + s.h * 36e5, { v, warnings } = at(s, t), x = rate(v, warnings, limits); return { ...s, t, v, ...x, day: daylight(t, s.lat, s.lon), angle: windAngle(s.head, v.wdir) }; });
+  const arrive = legs.at(-1).t, worst = legs.reduce((a, b) => (ORDER[b.level] > ORDER[a.level] ? b : a)), night = dark(legs), why = []; let level = worst.level;
+  if (arrive > end) { why.push("the forecast ends before you arrive"); if (level !== 3) level = 0; }
+  if (danger.land > 0.25) { why.push(`the way crosses land for ${pair(both.far(danger.land))}`); level = 3; }
+  if (worst.level !== 1 && !(arrive > end && worst.level === 0)) { const same = legs.filter((l) => l.level === worst.level), a = timeText(same[0].t), b = timeText(same.at(-1).t); why.push(`${a === b ? "at " + a : `between ${a} and ${b}`}: ${worst.why.join(", ")}`); }
+  if (danger.shallow != null) { why.push(`shallow water on the way, about ${pair(both.depth(danger.shallow))}`); if (level === 1) level = 2; }
+  if (night) { why.push(night); if (level === 1) level = 2; }
+  if (!why.length) why.push("wind, gusts and waves stay within your limits all the way");
+  const most = (k) => legs.reduce((m, l) => (l.v[k] == null ? m : Math.max(m ?? 0, l.v[k])), null);
+  return { dep, arrive, level, why, legs, wind: most("wind"), gust: most("gust"), wave: most("wave"), ahead: legs.filter((l) => l.angle != null && l.angle < 40 && l.v.wind >= 5).length };
+}
+// The best departure: good before caution before no rating before bad, then daylight, then close to the chosen time. slots: [{ t, level, day }]
+export const best = (slots, t) => slots.reduce((a, b) => { const k = (x) => [ORDER[x.level], x.day ? 0 : 1, Math.abs(x.t - t)], p = k(a), q = k(b), i = p.findIndex((v, n) => v !== q[n]); return i >= 0 && q[i] < p[i] ? b : a; });
+
 // ---- roads and lakes ---- reads roads.bin, see tools/build_detail.py
 export function shapes(buf) {
   const b = new Uint8Array(buf), features = [];

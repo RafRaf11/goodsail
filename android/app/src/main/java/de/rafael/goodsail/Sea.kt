@@ -35,7 +35,8 @@ private const val FAR = 5.4   // further out, only the marked area is shown and 
 class Sea(c: Context, private val geo: Geo) : View(c) {
     companion object { var cx = 0.0; var cy = 0.0; var zoom = 0.0 }   // stays when the phone is turned
     var layer = "wind"; var base = "simple"; var time = 0L; var spot: Spot? = null; var me: Spot? = null; var levels: Map<String, Int> = emptyMap()
-    var onTap: (Spot) -> Unit = {}
+    var onTap: (Spot) -> Unit = {}; var onLeg: (Int) -> Unit = {}
+    var routing = false; var ends = emptyList<Pair<String, Spot>>(); var way = emptyList<Point>(); var legs = emptyList<Leg>(); var leg = -1   // the route check
     var free = Rect()  // paddings covered by bars and the panel
     private val d = resources.displayMetrics.density; private val tiles = Tiles(c.applicationContext) { invalidate() }
     private val world get() = 256.0 * d * 2.0.pow(zoom)
@@ -81,7 +82,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); painter.shutdown(); tiles.close() }
 
     // ---- drawing ----
-    private class Hit(val x: Float, val y: Float, val s: Spot)
+    private class Hit(val x: Float, val y: Float, val s: Spot, val leg: Int = -1)
     private val hits = ArrayList<Hit>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG); private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val pic = Paint(Paint.FILTER_BITMAP_FLAG); private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
@@ -170,6 +171,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         val seen = PLACES.map { Hit(sx(it.lon), sy(it.lat), it) }.filter { it.x > -20 * d && it.y > -20 * d && it.x < width + 20 * d && it.y < height + 20 * d }
         val main = setOf("Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"); val names = ArrayList<Triple<Hit, Float, Paint.Align>>()
         for (p in seen) taken += RectF(p.x - 11 * d, p.y - 11 * d, p.x + 11 * d, p.y + 11 * d)
+        val marks = if (way.isEmpty()) emptyList() else keepClear()   // before the names, so that none covers an hour
         text.textSize = 13 * d
         for (p in seen.sortedByDescending { it.s.name in main }) {
             if (zoom < 7.2 && p.s.name !in main) continue; val w = text.measureText(p.s.name) + 4 * d; val o = (if (p.s.name == spot?.name) 19 else 12) * d
@@ -196,13 +198,44 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
             val l = levels[p.s.name] ?: NONE; fill.color = intArrayOf(0xFF5A6778.toInt(), 0xFF147A4B.toInt(), 0xFFFFC542.toInt(), 0xFFB3261E.toInt())[l]; g.drawCircle(p.x, p.y, 9 * d, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawCircle(p.x, p.y, 9 * d, line)
             text.style = Paint.Style.FILL; text.textSize = 12 * d; text.textAlign = Paint.Align.CENTER; text.color = if (l == CARE) ink else Color.WHITE; g.drawText(MARKS[l], p.x, p.y - (text.ascent() + text.descent()) / 2, text); hits += p
         }
+        if (way.isNotEmpty()) drawWay(g, marks); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
         for ((p, x, al) in names) write(g, p.s.name, x, p.y, 13f, al)
         dot(g, dark)
     }
     /** The own position and the chosen spot. */
     private fun dot(g: Canvas, dark: Boolean) {
         me?.let { fill.color = 0xFF1769E0.toInt(); val x = sx(it.lon); val y = sy(it.lat); g.drawCircle(x, y, 8 * d, fill); line.color = Color.WHITE; line.strokeWidth = 3 * d; g.drawCircle(x, y, 8 * d, line) }
-        spot?.takeIf { zoom >= FAR || !inArea(it.lat, it.lon) }?.let { val x = sx(it.lon); val y = sy(it.lat); line.color = Color.WHITE; line.strokeWidth = 5 * d; g.drawCircle(x, y, 15 * d, line); line.color = if (dark && base == "simple") 0xFF0B7A6F.toInt() else ink; line.strokeWidth = 2.5f * d; g.drawCircle(x, y, 15 * d, line) }
+        if (!routing) spot?.takeIf { zoom >= FAR || !inArea(it.lat, it.lon) }?.let { val x = sx(it.lon); val y = sy(it.lat); line.color = Color.WHITE; line.strokeWidth = 5 * d; g.drawCircle(x, y, 15 * d, line); line.color = if (dark && base == "simple") 0xFF0B7A6F.toInt() else ink; line.strokeWidth = 2.5f * d; g.drawCircle(x, y, 15 * d, line) }
+    }
+    // ---- the route ---- same look as in app.js
+    /** Keeps the arrows off the line and says which hours have room for a mark. */
+    private fun keepClear(): List<Hit> {
+        val q = way.map { PointF(sx(it.lon), sy(it.lat)) }
+        for ((a, b) in q.zipWithNext()) { val n = min(400, ceil(hypot(b.x - a.x, b.y - a.y) / (16 * d)).toInt()); for (k in 0..n) { val f = if (n > 0) k.toFloat() / n else 0f; val x = a.x + (b.x - a.x) * f; val y = a.y + (b.y - a.y) * f; if (x > -9 * d && y > -9 * d && x < width + 9 * d && y < height + 9 * d) taken += RectF(x - 6 * d, y - 6 * d, x + 6 * d, y + 6 * d) } }
+        val out = ArrayList<Hit>(); val put = arrayListOf(q.first(), q.last())
+        for (i in 1 until legs.size - 1) { val l = legs[i]; val x = sx(l.s.lon); val y = sy(l.s.lat); if (i == leg || put.none { hypot(it.x - x, it.y - y) < 24 * d }) { put += PointF(x, y); taken += RectF(x - 12 * d, y - 12 * d, x + 12 * d, y + 12 * d); out += Hit(x, y, Spot("", l.s.lat, l.s.lon), i) } }
+        for (p in listOf(q.first(), q.last())) taken += RectF(p.x - 12 * d, p.y - 38 * d, p.x + 12 * d, p.y)
+        return out
+    }
+    private val road2 = Path()
+    private fun drawWay(g: Canvas, marks: List<Hit>) {
+        road2.rewind(); way.forEachIndexed { i, p -> if (i == 0) road2.moveTo(sx(p.lon), sy(p.lat)) else road2.lineTo(sx(p.lon), sy(p.lat)) }
+        line.color = Color.WHITE; line.strokeWidth = 7 * d; g.drawPath(road2, line); line.color = ink; line.strokeWidth = 3 * d; g.drawPath(road2, line)
+        for (h in marks) { val l = legs[h.leg]; fill.color = intArrayOf(0xFF5A6778.toInt(), 0xFF147A4B.toInt(), 0xFFFFC542.toInt(), 0xFFB3261E.toInt())[l.level]; g.drawCircle(h.x, h.y, 10 * d, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawCircle(h.x, h.y, 10 * d, line)
+            text.style = Paint.Style.FILL; text.textSize = 11 * d; text.textAlign = Paint.Align.CENTER; text.color = if (l.level == CARE) ink else Color.WHITE; g.drawText("${local(l.t).hour}", h.x, h.y - (text.ascent() + text.descent()) / 2, text); hits += h }
+        legs.getOrNull(leg)?.let { val x = sx(it.s.lon); val y = sy(it.s.lat); line.color = Color.WHITE; line.strokeWidth = 6 * d; g.drawCircle(x, y, 16 * d, line); line.color = ink; line.strokeWidth = 3 * d; g.drawCircle(x, y, 16 * d, line) }
+    }
+    private fun pin(g: Canvas, x: Float, y: Float, letter: String) {
+        val p = Path().apply { moveTo(x, y); lineTo(x - 8 * d, y - 19 * d); arcTo(RectF(x - 11 * d, y - 37 * d, x + 11 * d, y - 15 * d), 135f, 270f); close() }
+        fill.color = 0xFF0B7A6F.toInt(); g.drawPath(p, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawPath(p, line)
+        text.style = Paint.Style.FILL; text.textSize = 13 * d; text.textAlign = Paint.Align.CENTER; text.color = Color.WHITE; g.drawText(letter, x, y - 26 * d - (text.ascent() + text.descent()) / 2, text)
+    }
+    /** Shows the whole route between the bars, clear of the buttons at the right. */
+    fun view() {
+        if (width == 0 || way.isEmpty()) return; val x0 = mx(way.minOf { it.lon }); val x1 = mx(way.maxOf { it.lon }); val y0 = my(way.maxOf { it.lat }); val y1 = my(way.minOf { it.lat })
+        val w = max(80 * d, width - free.left - free.right - 104 * d); val h = max(80 * d, height - free.top - free.bottom - 88 * d)
+        zoom = (ln(min(w / max(1e-9, x1 - x0), h / max(1e-9, y1 - y0)) / (256 * d)) / ln(2.0)).coerceAtMost(11.0).coerceAtLeast(FAR)
+        cx = (x0 + x1) / 2 + (free.right - free.left + 32 * d) / 2 / world; cy = (y0 + y1) / 2 + (free.bottom - free.top - 24 * d) / 2 / world; hold()
     }
     private val shape = Path()
     /** The number sits in the middle, tail and head stick out on both sides. */
@@ -214,7 +247,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     }
     private fun tap(x: Float, y: Float) {
         if (zoom < FAR && x > sx(W) - 12 * d && x < sx(E) + 12 * d && y > sy(N) - 24 * d && y < sy(S) + 12 * d) return fit()   // from far away the area is a button
-        val h = hits.minByOrNull { hypot(it.x - x, it.y - y) }?.takeIf { hypot(it.x - x, it.y - y) < 26 * d }; if (h != null) return onTap(h.s)
+        val h = hits.minByOrNull { hypot(it.x - x, it.y - y) }?.takeIf { hypot(it.x - x, it.y - y) < 26 * d }; if (h != null) return if (h.leg >= 0) onLeg(h.leg) else onTap(h.s)
         val lat = latOf(cy + (y - height / 2.0) / world); val lon = lonOf(cx + (x - width / 2.0) / world); onTap(Spot(spotName(lat, lon), lat, lon))
     }
 }

@@ -27,3 +27,29 @@ test("tide between low and high", () => { const s = { hl: [["2026-12-25T00:00:00
 
 test("roads and lakes", async () => { const { readFileSync } = await import("node:fs"); const b = readFileSync(new URL("../server/static/roads.bin", import.meta.url)); const f = C.shapes(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)).features; assert.ok(f.length > 10000); for (const { geometry: g, properties: p } of f) { assert.ok(p.k <= 6); for (const [x, y] of p.k === 4 ? g.coordinates[0] : g.coordinates) assert.ok(x > -180 && x < -34 && y > -26 && y < 77); } });
 test("land index agrees with the plain check", async () => { const { readFileSync } = await import("node:fs"); const fs = JSON.parse(readFileSync(new URL("../server/static/map.json", import.meta.url))).land.features; const has = C.landIndex(fs); for (let i = 0; i < 1500; i++) { const x = -121 + ((i * 0.618) % 1) * 4, y = 32.3 + ((i * 0.414) % 1) * 2.4; assert.equal(has(x, y), fs.some((f) => C.inside(f.geometry, x, y))); } });
+
+// ---- route check ---- the same cases as in CoreTest.kt
+const sea = async () => { const { readFileSync } = await import("node:fs"); const get = (n) => { const b = readFileSync(new URL("../server/static/" + n, import.meta.url)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); }; const f = JSON.parse(new TextDecoder().decode(get("map.json"))).land.features, land = C.landIndex(f), depth = new C.Depth(get("depth.bin")); return { land, depth, way: new C.Way(land, depth, f) }; };
+const spot = (n) => C.PLACES.find((p) => p.name === n), near = (a, b, d) => assert.ok(Math.abs(a - b) <= d, `${a} is not ${b}`);
+test("a way round land between all places", async () => {
+  const { land, depth, way: w } = await sea();
+  for (const a of C.PLACES) for (const b of C.PLACES) if (a !== b) { const p = w.find(a, b), h = C.hazards(p, land, depth), n = `${a.name} to ${b.name}`; assert.equal(h.land, 0, n); assert.equal(h.shallow, null, n); assert.ok(C.long(p) < C.miles(a, b) * 1.6 + 1, `${n}: ${C.long(p)}`); assert.deepEqual([p[0], p.at(-1)], [a, b]); }
+  near(C.long(w.find(spot("Marina del Rey"), spot("Avalon"))), 37.6, 0.3); near(C.long(w.find(spot("Marina del Rey"), spot("Dana Point"))), 54.2, 0.5); // round Palos Verdes, 49 straight
+  assert.ok(C.hazards([spot("Marina del Rey"), spot("Dana Point")], land, depth).land > 3);
+});
+const line = [{ lat: 33, lon: -119 }, { lat: 33.5, lon: -119 }]; // 30 miles north
+test("stops every hour and at the end", () => {
+  const s = C.stops(line, 8); assert.deepEqual(s.map((x) => +x.h.toFixed(2)), [0, 1, 2, 3, 3.75]); near(s[1].nm, 8, 1e-9); near(s[2].lat, 33.2665, 1e-3); near(s[0].head, 0, 1e-9); near(s.at(-1).lat, 33.5, 1e-9);
+  assert.equal(C.stops(line, 10).length, 4); near(C.course(line[0], { lat: 33, lon: -118 }), 90, 1e-9);
+  assert.equal(C.windAngle(350, 10), 20); assert.equal(C.windAngle(0, 180), 180); assert.equal(C.pointOfSail(20), "against the wind"); assert.equal(C.pointOfSail(90), "beam reach"); assert.equal(C.pointOfSail(170), "running");
+});
+test("rating of a whole trip", () => {
+  const s = C.stops(line, 10), t = Date.parse("2026-12-26T18:00:00Z"), far = t + 1e9, go = (f, dep = t, end = far, danger) => C.voyage(s, dep, end, (x, at) => ({ v: { ...calm, wdir: 0, ...f?.(x) }, warnings: [] }), C.LIMITS, danger);
+  let v = go(); assert.equal(v.level, 1); near(v.arrive - t, v.legs.at(-1).h * 36e5, 1); assert.equal(v.ahead, 4); assert.equal(v.wind, 12);
+  v = go((x) => (x.h === 2 ? { gust: 30 } : {})); assert.equal(v.level, 3); assert.deepEqual(v.why, ["at 12:00: gusts 30 kn · 56 km/h"]); assert.equal(v.gust, 30);
+  v = go((x) => (x.h >= 1 && x.h < 3 ? { wind: 18 } : {})); assert.equal(v.level, 2); assert.deepEqual(v.why, ["between 11:00 and 12:00: wind 18 kn · 33 km/h"]);
+  assert.equal(go((x) => (x.h === 1 ? { wave: null } : {})).level, 0); assert.equal(go((x) => (x.h === 1 ? { wave: null } : x.h === 2 ? { wind: 40 } : {})).level, 3);
+  v = go(null, t, t + 36e5); assert.equal(v.level, 0); assert.match(v.why[0], /ends before/); assert.equal(go(null, t, far, { land: 2, shallow: null }).level, 3); assert.equal(go(null, t, far, { land: 0, shallow: 6 }).level, 2);
+  v = go(null, Date.parse("2026-12-26T23:00:00Z")); assert.equal(v.level, 2); assert.deepEqual(v.why, ["in the dark from 17:00"]); v = go(null, Date.parse("2026-12-26T14:00:00Z")); assert.deepEqual(v.why, ["in the dark until 07:00"]); assert.deepEqual(go(null, Date.parse("2026-12-26T06:00:00Z")).why, ["in the dark all the way"]);
+});
+test("best departure", () => { const s = [[0, 3, true], [1, 1, false], [2, 2, true], [3, 1, true], [4, 1, true], [5, 0, true]].map(([t, level, day]) => ({ t, level, day })); assert.equal(C.best(s, 0).t, 3); assert.equal(C.best(s, 5).t, 4); assert.equal(C.best([s[0], s[2], s[5]], 5).t, 2); assert.equal(C.best([s[0], s[5]], 0).t, 5); });

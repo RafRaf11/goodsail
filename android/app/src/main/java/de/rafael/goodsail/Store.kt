@@ -16,8 +16,10 @@ object Prefs {
     fun set(c: Context, k: String, v: String?) = p(c).edit().putString(k, v).apply()
     fun on(c: Context, k: String) = get(c, k, "yes") == "yes"
     fun limits(c: Context) = Limits().let { d -> Limits(get(c, "wind", "").toDoubleOrNull() ?: d.wind, get(c, "gust", "").toDoubleOrNull() ?: d.gust, get(c, "wave", "").toDoubleOrNull() ?: d.wave) }
-    fun home(c: Context): Spot? = get(c, "home", "").takeIf { it.isNotEmpty() }?.let { JSONObject(it) }?.let { Spot(it.getString("name"), it.getDouble("lat"), it.getDouble("lon")) }
-    fun home(c: Context, s: Spot) = set(c, "home", JSONObject().put("name", s.name).put("lat", s.lat).put("lon", s.lon).toString())
+    fun spot(c: Context, k: String): Spot? = get(c, k, "").takeIf { it.isNotEmpty() }?.let { JSONObject(it) }?.let { Spot(it.getString("name"), it.getDouble("lat"), it.getDouble("lon")) }
+    fun spot(c: Context, k: String, s: Spot?) = set(c, k, s?.let { JSONObject().put("name", it.name).put("lat", it.lat).put("lon", it.lon).toString() })
+    fun home(c: Context) = spot(c, "home")
+    fun home(c: Context, s: Spot) = spot(c, "home", s)
 }
 
 private const val FAR_GAP = 8e-6   // about one dot of the screen at zoom 7.5
@@ -42,8 +44,12 @@ class Geo(c: Context) {
     }
     private fun key(lat: Double, lon: Double) = Math.round(lat * 1e5) * 100_000_000L + Math.round(lon * 1e5)
     fun onLand(lat: Double, lon: Double) = ground.has(lon, lat)
+    val way by lazy { Way(::onLand, depth::feet, land) }
     @Synchronized fun zonesAt(s: Spot) = zoneOf.getOrPut(key(s.lat, s.lon)) { zones.filter { it.has(s.lon, s.lat) }.map { it.id } }
 }
+
+/** The route check: the way, its hours, and how every departure would be. */
+class Plan(val key: String, val way: List<Point>, val danger: Danger, val list: List<Stop>, val slots: List<Slot>, val trip: (Long) -> Voyage) { val nm = long(way) }
 
 /** The forecast and the rest. The saved copy is there at once, the network only makes it newer. */
 object Store {
@@ -102,4 +108,12 @@ object Store {
     fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l) } ?: Rating(NONE, listOf("no forecast"))
     fun first(now: Long = System.currentTimeMillis()): Long { val f = fc ?: return 0; return if (now > f.end) f.start else maxOf(f.start, now / HOUR * HOUR) }
     fun hours(c: Context, s: Spot, l: Limits): List<Slot> { val f = fc ?: return emptyList(); return (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), s.lat, s.lon), rating(c, s, it, l).level, daylight(it, s.lat, s.lon)) } }
+    /** Null without a forecast or when both ends are the same. [old] saves looking for the same way again. */
+    fun plan(c: Context, a: Spot, b: Spot, speed: Double, l: Limits, old: Plan?): Plan? {
+        val f = fc ?: return null; val g = geo(c); if (miles(a.lat, a.lon, b.lat, b.lon) < .3) return null
+        val key = "${a.lat} ${a.lon} ${b.lat} ${b.lon}"; val same = old?.takeIf { it.key == key }; val way = same?.way ?: g.way.find(Point(a.lat, a.lon), Point(b.lat, b.lon)); val danger = same?.danger ?: hazards(way, g::onLand, g.depth::feet)
+        val list = stops(way, speed); val warn = list.associateWith { s -> val z = g.zones.filter { it.has(s.lon, s.lat) }.map { it.id }; warnings.orEmpty().filter { w -> w.zones.any { it in z } } }
+        val trip = { t: Long -> voyage(list, t, f.end, { s, x -> f.at(f.hour(x), s.lat, s.lon) to warn.getValue(s).filter { it.activeAt(x) } }, l, danger) }
+        return Plan(key, way, danger, list, (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), a.lat, a.lon), trip(it).level, daylight(it, a.lat, a.lon)) }, trip)
+    }
 }

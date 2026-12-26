@@ -7,6 +7,7 @@ const S = {
   fc: null, obs: null, warnings: null, tides: null, geo: null, depth: null,
   t: null, spot: store.get("home", C.PLACES.find((p) => p.name === "Marina del Rey")), layer: store.get("layer", "wind"), base: store.get("base", "simple"),
   limits: { ...C.LIMITS, ...store.get("limits", {}) }, theme: store.get("theme", "auto"), me: null, playing: 0, failed: false, busy: false,
+  route: { from: null, to: null, speed: 5, ...store.get("route", {}) }, routing: false, pick: null, leg: null, // the route check: on or off, which end the next tap sets, the chosen hour under way
 };
 const ICON = { play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>', stop: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>' };
 const WORD = ["No rating", "Good to sail", "Caution", "Bad"], MARK = ["–", "✓", "!", "✕"];
@@ -107,7 +108,7 @@ const onLand = (lat, lon) => ground(lon, lat);
 // Colours for the chosen hour. Land is cut out, so they never cover a coast.
 function paintField() {
   if (!S.fc || !ready) return;
-  const g = small.getContext("2d"), w = small.width, h = small.height, img = g.createImageData(w, h), sc = SCALES[S.layer], n = S.fc.hour(S.t);
+  const g = small.getContext("2d"), w = small.width, h = small.height, img = g.createImageData(w, h), sc = SCALES[S.layer], n = S.fc.hour(shown());
   for (let y = 0; y < h; y++) {
     const m = my(B.n) - ((y + 0.5) / h) * (my(B.n) - my(B.s)), lat = (Math.atan(Math.exp(m)) * 360) / Math.PI - 90;
     for (let x = 0; x < w; x++) {
@@ -136,7 +137,7 @@ function drawOver() {
   if (S.base !== "simple") { g.strokeStyle = "rgba(255,255,255,.9)"; g.lineWidth = 4; g.strokeRect(e0.x, e0.y, e1.x - e0.x, e1.y - e0.y); }
   g.strokeStyle = bright; g.lineWidth = 2; g.setLineDash([7, 5]); g.strokeRect(e0.x, e0.y, e1.x - e0.x, e1.y - e0.y); g.setLineDash([]);
   if (!S.fc) return;
-  const n = S.fc.hour(S.t), night = isDark() && S.base === "simple", labels = [], ink = "#0B1626", halo = "rgba(255,255,255,.9)";
+  const n = S.fc.hour(shown()), night = isDark() && S.base === "simple", labels = [], ink = "#0B1626", halo = "rgba(255,255,255,.9)";
   const free = (x, y, w, h) => { if (labels.some((b) => x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1])) return false; labels.push([x, y, x + w, y + h]); return true; };
   const text = (s, x, y, size, align = "center", weight = 600) => { g.font = `${weight} ${size}px system-ui,sans-serif`; g.textAlign = align; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = halo; g.strokeText(s, x, y); g.fillStyle = ink; g.fillText(s, x, y); };
 
@@ -146,6 +147,7 @@ function drawOver() {
   const spots = (far ? [] : C.PLACES).map((p) => ({ p, q: map.project([p.lon, p.lat]) })).filter(({ q }) => q.x > -20 && q.y > -20 && q.x < W + 20 && q.y < H + 20);
   const zoom = map.getZoom(), big = new Set(["Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"]);
   for (const { p, q } of spots) labels.push([q.x - 11, q.y - 11, q.x + 11, q.y + 11]);
+  const way = !far && S.routing && R ? drawnWay(labels) : null; // before the names, so that none covers an hour
   const names = [];
   for (const { p, q } of spots.sort((a, b) => big.has(b.p.name) - big.has(a.p.name))) {
     if (zoom < 7.2 && !big.has(p.name)) continue;
@@ -188,18 +190,21 @@ function drawOver() {
     g.fillStyle = "#FFC542"; g.fill(); g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke(); hits.push({ x: q.x, y: q.y, buoy: s });
   }
   for (const { p, q } of spots) {
-    const l = ratingAt(p, S.t).level;
+    const l = ratingAt(p, shown()).level;
     g.beginPath(); g.arc(q.x, q.y, 9, 0, 7); g.fillStyle = ["#5A6778", "#147A4B", "#FFC542", "#B3261E"][l]; g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
     g.font = "800 12px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = l === 2 ? ink : "#fff"; g.fillText(MARK[l], q.x, q.y + 0.5); hits.push({ x: q.x, y: q.y, place: p });
   }
+  if (way) drawWay(g, way, ink); if (S.routing && !far) for (const [k, l] of [["from", "A"], ["to", "B"]]) if (S.route[k]) pin(g, map.project([S.route[k].lon, S.route[k].lat]), l);
   for (const [s, x, y, al] of names) text(s, x, y, 13, al);
   if (S.me) { const q = map.project([S.me.lon, S.me.lat]); g.beginPath(); g.arc(q.x, q.y, 8, 0, 7); g.fillStyle = "#1769E0"; g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke(); }
-  if (S.spot && !(far && inArea(S.spot.lat, S.spot.lon))) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
+  if (S.spot && !S.routing && !(far && inArea(S.spot.lat, S.spot.lon))) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
 }
 function tap(e) {
   const l = e.lngLat;
   if (map.getZoom() < FAR && l.lng > B.w - 0.5 && l.lng < B.e + 0.5 && l.lat > B.s - 0.5 && l.lat < B.n + 1) return map.fitBounds([[-120.9, 32.4], [-117, 34.6]], { padding: room() }); // from far away the area is a button
   const h = hits.map((h) => ({ ...h, d: Math.hypot(h.x - e.point.x, h.y - e.point.y) })).filter((h) => h.d < 24).sort((a, b) => a.d - b.d)[0];
+  if (h?.leg != null) return under(h.leg);
+  if (S.routing) return S.pick && end(S.pick, h?.place ?? { name: h?.buoy?.name ?? spotName(l.lat, l.lng), lat: h?.buoy?.lat ?? l.lat, lon: h?.buoy?.lon ?? l.lng }, true);
   if (h?.place) S.spot = h.place;
   else if (h?.buoy) S.spot = { name: h.buoy.name, lat: h.buoy.lat, lon: h.buoy.lon, buoy: h.buoy.id };
   else S.spot = { name: spotName(e.lngLat.lat, e.lngLat.lng), lat: e.lngLat.lat, lon: e.lngLat.lng };
@@ -231,14 +236,16 @@ function hoursOf(p) {
 let hours = [];
 function panel() {
   if (!S.fc) return;
-  const p = S.spot; hours = hoursOf(p);
-  $("#place").textContent = p.name;
+  document.body.classList.toggle("routing", S.routing);
+  const p = S.spot; if (S.routing) plan(); hours = S.routing ? R?.slots ?? hoursOf(S.route.from ?? S.route.to ?? p) : hoursOf(p);
+  $("#place").textContent = S.routing ? `${S.route.from ? short(S.route.from) : "Start?"} → ${S.route.to ? short(S.route.to) : "destination?"}` : p.name;
   const home = store.get("home", null), isHome = home && home.lat === p.lat && home.lon === p.lon;
   $("#startext").textContent = isHome ? "Home spot ✓" : "Set as home spot"; $("#star").setAttribute("aria-label", isHome ? "This is your home spot" : "Set as home spot"); $("#star").setAttribute("aria-pressed", !!isHome); $("#star").style.visibility = inArea(p.lat, p.lon) ? "" : "hidden";
   const tm = $("#time"); tm.max = hours.length - 1; tm.value = Math.round((S.t - hours[0].t) / 36e5);
   strip(); moment(); rest();
 }
 function moment() {
+  if (S.routing) return routeMoment();
   const p = S.spot, v = S.fc.at(S.fc.hour(S.t), p.lat, p.lon), sea = v.wave != null, r = ratingAt(p, S.t), b = $("#badge");
   if (expired()) { b.className = "l3"; b.textContent = "Forecast is over"; $("#why").textContent = "The saved forecast has ended. Update as soon as you have a connection."; }
   else {
@@ -264,8 +271,10 @@ const card = (title, main, second, extra) => el("div", { className: "card" }, el
 const from = (d, w = "from") => (d == null ? "" : `${w} ${C.sector(d)} (${Math.round(d)}°)`);
 const OUTSIDE = "There are no wind, wave, tide or warning data here. Tap a spot inside the dashed box.";
 function rest() {
+  if (S.routing) return routeRest();
   const p = S.spot, v = S.fc.at(S.fc.hour(S.t), p.lat, p.lon), box = $("#rest"), y = box.scrollTop, out = [];
   if (!inArea(p.lat, p.lon)) return box.replaceChildren(el("p", { className: "note", textContent: OUTSIDE }));
+  if (!onLand(p.lat, p.lon)) out.push(entry(p));
   const warn = warningsAt(p, null);
   if (warn.length) {
     out.push(el("h3", { textContent: "Official warnings" }));
@@ -314,6 +323,99 @@ function plot() {
   return box;
 }
 
+// ---- route check ---- the route stays on this device
+let R = null, W = null; // the planned route, and what finds a way
+const short = (p) => (/^\d/.test(p.name) ? "map spot" : p.name), cap = (a) => a.join(", ").replace(/^./, (c) => c.toUpperCase());
+const shown = () => (S.routing && S.leg != null && R?.now ? Math.min(last(), Math.round(R.now.legs[S.leg].t / 36e5) * 36e5) : S.t); // the hour on the map
+const clock = (t, than) => (C.dayText(t) === C.dayText(than) ? "" : C.dayText(t).split(",")[0] + " ") + C.timeText(t);
+const lasts = (h) => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+function plan() {
+  const { from: a, to: b, speed } = S.route; R = null; if (!S.fc || !a || !b || C.miles(a, b) < 0.3) return;
+  W ??= new C.Way(ground, S.depth, S.geo.land.features);
+  const key = [a.lat, a.lon, b.lat, b.lon].join(); if (plan.key !== key) { plan.key = key; plan.way = W.find(a, b); plan.danger = C.hazards(plan.way, ground, S.depth); }
+  const list = C.stops(plan.way, speed), warn = new Map(list.map((s) => [s, warningsAt(s, null)]));
+  const at = (s, t) => ({ v: S.fc.at(S.fc.hour(t), s.lat, s.lon), warnings: warn.get(s).filter((w) => C.activeAt(w, t)) }), trip = (t) => C.voyage(list, t, S.fc.end, at, S.limits, plan.danger);
+  const slots = []; for (let t = expired() ? S.fc.start : first(); t <= last(); t += 36e5) slots.push({ t, level: trip(t).level, day: C.daylight(t, a.lat, a.lon) });
+  R = { way: plan.way, nm: C.long(plan.way), list, trip, slots, now: trip(S.t) };
+}
+const missing = () => (!S.route.from ? "from" : !S.route.to ? "to" : null);
+function routing(on, set = {}) { S.routing = on; S.leg = null; play(false); if (on) { Object.assign(S.route, set); store.set("route", S.route); S.pick = missing(); } all(); if (on) view(); }
+// Sets one end. After a tap on the map the view stays as it is, once there is a route.
+function end(k, p, tapped) {
+  if (!inArea(p.lat, p.lon)) return alert("There is no forecast outside the dashed box.");
+  if (onLand(p.lat, p.lon)) return alert("That spot is on land. Tap the water.");
+  S.route[k] = { name: p.name, lat: p.lat, lon: p.lon }; S.leg = null; S.pick = missing(); store.set("route", S.route); const had = R; all(); if (!tapped || !had) view();
+}
+function view() {
+  if (!R || !ready) return; const x = R.way.map((p) => p.lon), y = R.way.map((p) => p.lat);
+  map.fitBounds([[Math.min(...x), Math.min(...y)], [Math.max(...x), Math.max(...y)]], { padding: Object.fromEntries(Object.entries(room()).map(([k, v]) => [k, v + (k === "right" ? 68 : k === "left" ? 36 : 44)])), maxZoom: 11 });
+}
+function under(i) { S.leg = i; paintField(); moment(); drawOver(); if ($("#panel").classList.contains("open") || innerWidth >= 900) rest(); }
+const entry = (p) => {
+  const b = (t, f) => { const x = el("button", { textContent: t }); x.onclick = f; return x; }, home = store.get("home", null), same = (a) => a && a.lat === p.lat && a.lon === p.lon, here = { name: p.name, lat: p.lat, lon: p.lon }, { from: a, to: z } = S.route;
+  return el("div", { className: "two" }, b("Route from here", () => routing(true, { from: here, to: same(z) ? null : z })), b("Route to here", () => routing(true, { to: here, from: same(a) ? null : a ?? (same(home) ? null : home) })));
+};
+function routeMoment() {
+  const b = $("#badge"), n = Math.round((S.t - first()) / 36e5); $("#now").classList.toggle("idle", n === 0 && S.leg == null);
+  if (!R || S.pick) {
+    b.className = "l0"; b.textContent = "Route"; if (!R) $("#when").textContent = "Choose both ends first";
+    return void ($("#why").textContent = !S.pick ? "Start and destination are the same spot." : `Tap the ${S.pick === "from" ? "start" : "destination"} on the map, or open this panel and pick a place.`);
+  }
+  const v = R.now = R.trip(S.t), x = v.legs[S.leg] ?? v;
+  b.className = "l" + x.level; b.textContent = `${MARK[x.level]} ${WORD[x.level]}`; $("#why").textContent = cap(x.why);
+  if (expired()) { b.className = "l3"; b.textContent = "Forecast is over"; $("#why").textContent = "The saved forecast has ended. Update as soon as you have a connection."; }
+  $("#when").textContent = x === v ? `Leave ${C.dayText(S.t).split(",")[0]} ${C.timeText(S.t)}, arrive ${clock(v.arrive, S.t)}` : `${clock(x.t, 0)} under way, ${C.pair(C.both.far(x.nm))}`;
+  $("#time").setAttribute("aria-valuetext", `${$("#when").textContent}: ${WORD[x.level]}`);
+}
+function routeRest() {
+  if (document.activeElement?.closest("#rest .pairin")) return $("#news").replaceChildren(...(R ? routeNews() : [])); // someone is typing the speed
+  const box = $("#rest"), y = box.scrollTop, out = [], home = store.get("home", null), { from: a, to: z, speed } = S.route;
+  const pick = (k, name) => {
+    const own = S.route[k], list = [["Tap on the map…", "tap"], ...(home ? [["Home spot: " + home.name, home]] : []), ...(S.me ? [["My position", { name: "My position", ...S.me }]] : []), ...C.PLACES.map((p) => [p.name, p])], i = S.pick === k ? 0 : own ? list.findIndex(([, p]) => p.lat === own.lat && p.lon === own.lon) : -1;
+    if (i < 0) list.unshift([own ? own.name : "Choose…", own]); const s = el("select", {}, ...list.map(([t], n) => el("option", { value: n, textContent: t, selected: n === Math.max(0, i) }))); s.setAttribute("aria-label", name);
+    s.onchange = () => { const p = list[s.value][1]; if (p === "tap") { S.pick = k; if (innerWidth < 900) $("#grip").click(); moment(); } else if (p) end(k, p); }; return el("label", { className: "end" }, el("span", { textContent: name }), s);
+  };
+  const swap = el("button", { textContent: "⇅" }); swap.setAttribute("aria-label", "Swap start and destination"); swap.onclick = () => routing(true, { from: z, to: a });
+  const kn = el("input", { type: "number", min: 1, max: 40, step: 0.5, value: speed, inputMode: "decimal" }), km = el("input", { type: "number", min: 1, step: "any", value: (speed * C.KMH).toFixed(1), inputMode: "decimal" }); kn.setAttribute("aria-label", "Boat speed in kn"); km.setAttribute("aria-label", "Boat speed in km/h");
+  const fast = (v) => { if (v >= 1 && v <= 40) { S.route.speed = v; S.leg = null; store.set("route", S.route); plan(); hours = R?.slots ?? hours; strip(); moment(); drawOver(); news(); } };
+  kn.oninput = () => { km.value = (kn.value * C.KMH).toFixed(1); fast(+kn.value); }; km.oninput = () => { const v = Math.round((km.value / C.KMH) * 10) / 10; kn.value = v; fast(v); };
+  out.push(el("div", { className: "ends" }, pick("from", "Start (A)"), pick("to", "Destination (B)"), swap), el("div", { className: "pairin" }, el("span", { textContent: "Boat speed" }), kn, "kn", km, "km/h"));
+  // Only this part is new after another speed, so the field being typed in stays.
+  const part = el("div", { id: "news" }), news = () => part.replaceChildren(...(R ? routeNews() : [])); news(); box.replaceChildren(...out, part); box.scrollTop = y;
+}
+function routeNews() {
+  const v = R.now, out = [], day = (t) => `${C.dayText(t)}, ${C.timeText(t)}`, both = (x, f) => (x == null ? ["no data", ""] : f(x));
+  out.push(el("h3", { textContent: `Leaving ${day(S.t)}` }), el("div", { className: "cards" }, card("Arrival", clock(v.arrive, S.t), `${lasts(v.legs.at(-1).h)} under way`, C.dayText(v.arrive)), card("Distance", ...C.both.far(R.nm), "around land and shallow water"), card("Strongest wind", ...both(v.wind, C.both.speed), v.gust == null ? "" : `gusts ${C.pair(C.both.speed(v.gust))}`), card("Highest waves", ...both(v.wave, C.both.height))));
+  if (v.ahead) out.push(el("p", { className: "note", textContent: `The wind comes from ahead in ${v.ahead} of ${v.legs.length} hours. Tacking takes longer than shown here.` }));
+  const good = C.windows(R.slots, 1), b = C.best(R.slots, S.t), go = (t, text) => { const x = el("button", { textContent: text }); x.onclick = () => setTime(t); return x; };
+  out.push(el("h3", { textContent: "When to leave" }));
+  if (good.length) out.push(...good.slice(0, 6).map((w) => el("div", { className: "row" }, el("span", { textContent: `${C.dayText(w.from)}: ${C.timeText(w.from)}${w.to - w.from > 36e5 ? " to " + C.timeText(w.to - 36e5) : ""}` }), go(w.from, "Leave " + C.timeText(w.from)))), el("p", { className: "note", textContent: "Good all the way and in daylight, for departures on the hour." }));
+  else out.push(el("p", { className: "note", textContent: "No departure in this forecast is good all the way in daylight." }), ...(b.level !== 3 && b.t !== S.t ? [el("div", { className: "row" }, el("span", { textContent: `Best one: ${day(b.t)} (${WORD[b.level].toLowerCase()})` }), go(b.t, "Leave " + C.timeText(b.t)))] : []));
+  out.push(el("h3", { textContent: "Under way" }), el("div", { className: "legs" }, ...v.legs.map((l, i) => {
+    const x = el("button", {}, el("b", { textContent: clock(l.t, S.t) }), el("i", { className: "l" + l.level, textContent: MARK[l.level] }), el("span", {}, el("span", { textContent: l.v.wind == null ? "No wind forecast" : `Wind ${C.pair(C.both.speed(l.v.wind))}${l.v.wdir == null ? "" : " from " + C.sector(l.v.wdir)}` }),
+      el("small", { textContent: [C.pointOfSail(l.angle), l.v.gust != null && `gusts ${C.pair(C.both.speed(l.v.gust))}`].filter(Boolean).join(", ") }), el("small", { textContent: [l.v.wave == null ? "no wave forecast" : `waves ${C.pair(C.both.height(l.v.wave))}`, l.day ? "" : "dark"].filter(Boolean).join(", ") }), el("small", { textContent: i === v.legs.length - 1 ? "Arrival" : i ? `after ${C.pair(C.both.far(l.nm))}` : "Departure" })));
+    x.setAttribute("aria-pressed", S.leg === i); x.setAttribute("aria-label", `${clock(l.t, S.t)}: ${WORD[l.level]}, show on the map`); x.onclick = () => { if (innerWidth < 900 && $("#panel").classList.contains("open")) $("#grip").click(); under(i); }; return x;
+  })), el("p", { className: "note", textContent: "For planning only, not for navigation. The way is a rough one: it knows land and shallow water, but not shipping lanes, restricted areas or buoys. Your boat speed is taken as constant, without current. All times are Pacific time." }));
+  return out;
+}
+// Where the hours lie on the screen; keeps the arrows off the line.
+function drawnWay(labels) {
+  const q = R.way.map((p) => map.project([p.lon, p.lat])), stops = [];
+  for (let i = 1; i < q.length; i++) { const a = q[i - 1], b = q[i], n = Math.min(400, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 16)); for (let k = 0; k <= n; k++) { const x = a.x + ((b.x - a.x) * k) / n, y = a.y + ((b.y - a.y) * k) / n; labels.push([x - 6, y - 6, x + 6, y + 6]); } }
+  const put = [], ends = [q[0], q.at(-1)]; R.now.legs.forEach((l, i) => { if (!i || i === R.now.legs.length - 1) return; const p = map.project([l.lon, l.lat]); if (i === S.leg || ![...put, ...ends].some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 24)) { put.push(p); labels.push([p.x - 12, p.y - 12, p.x + 12, p.y + 12]); stops.push({ x: p.x, y: p.y, l, i }); } });
+  for (const p of ends) labels.push([p.x - 12, p.y - 38, p.x + 12, p.y]);
+  const s = R.now.legs[S.leg]; return { q, stops, boat: s ? map.project([s.lon, s.lat]) : null };
+}
+function drawWay(g, { q, stops, boat }, ink) {
+  const path = () => { g.beginPath(); q.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); }; g.lineJoin = g.lineCap = "round"; path(); g.strokeStyle = "#fff"; g.lineWidth = 7; g.stroke(); path(); g.strokeStyle = "#0B1626"; g.lineWidth = 3; g.stroke();
+  for (const { x, y, l, i } of stops) { g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = ["#5A6778", "#147A4B", "#FFC542", "#B3261E"][l.level]; g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke(); g.font = "700 11px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = l.level === 2 ? ink : "#fff"; g.fillText(C.hourOf(l.t), x, y + 0.5); hits.push({ x, y, leg: i }); }
+  if (boat) { g.beginPath(); g.arc(boat.x, boat.y, 16, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke(); g.strokeStyle = ink; g.lineWidth = 3; g.stroke(); }
+}
+function pin(g, { x, y }, letter) {
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x - 8, y - 19); g.arc(x, y - 26, 11, Math.PI * 0.75, Math.PI * 0.25); g.closePath(); g.fillStyle = "#0B7A6F"; g.strokeStyle = "#fff"; g.lineWidth = 2; g.lineJoin = "round"; g.fill(); g.stroke();
+  g.font = "800 13px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText(letter, x, y - 25.5);
+}
+
 // ---- controls ----
 function seg(box, items, key, done) {
   box.replaceChildren(...items.map(([k, label]) => {
@@ -332,12 +434,12 @@ function legend() {
   $("#legend").replaceChildren(g);
 }
 function setTime(t, light) {
-  S.t = Math.min(last(), Math.max(expired() ? S.fc.start : first(), t)); $("#time").value = Math.round((S.t - hours[0].t) / 36e5);
+  S.leg = null; S.t = Math.min(last(), Math.max(expired() ? S.fc.start : first(), t)); $("#time").value = Math.round((S.t - hours[0].t) / 36e5);
   paintField(); moment(); if (!light) rest();
 }
 function play(on) {
   clearInterval(S.playing); S.playing = 0;
-  if (on) S.playing = setInterval(() => setTime(S.t + 36e5 > last() ? first() : S.t + 36e5, !$("#panel").classList.contains("open") && innerWidth < 900), 700);
+  if (on) S.playing = setInterval(() => S.routing && R ? under(((S.leg ?? -1) + 1) % R.now.legs.length) : setTime(S.t + 36e5 > last() ? first() : S.t + 36e5, !$("#panel").classList.contains("open") && innerWidth < 900), 700);
   $("#play").innerHTML = S.playing ? ICON.stop : ICON.play; $("#play").setAttribute("aria-label", S.playing ? "Stop" : "Play the forecast");
 }
 function sheet() { document.documentElement.style.setProperty("--sheet", Math.min($("#panel").offsetHeight, 330) + "px"); }
@@ -375,6 +477,7 @@ async function update() {
 function all() {
   ageLine(); if (!S.fc) return;
   if (S.t == null || S.t < first() || S.t > last()) S.t = expired() ? S.fc.start : first();
+  if (S.leg != null && S.leg >= (R?.list.length ?? 0)) S.leg = null;
   panel(); paintField(); if (ready) drawOver(); sheet();
 }
 
@@ -448,11 +551,12 @@ $("#time").oninput = (e) => { play(false); setTime(hours[0].t + e.target.value *
 $("#play").onclick = () => play(!S.playing);
 $("#now").onclick = () => { play(false); setTime(first()); };
 $("#star").onclick = () => { store.set("home", { name: S.spot.name, lat: S.spot.lat, lon: S.spot.lon }); panel(); };
+$("#close").onclick = () => routing(false);
 $("#here").onclick = () => {
   if (!navigator.geolocation) return;
   navigator.geolocation.getCurrentPosition(({ coords: c }) => {
     S.me = { lat: c.latitude, lon: c.longitude };
-    { S.spot = { name: "My position", ...S.me }; map.easeTo({ center: [c.longitude, c.latitude], zoom: Math.max(9, map.getZoom()) }); panel(); }
+    { if (!S.routing) S.spot = { name: "My position", ...S.me }; map.easeTo({ center: [c.longitude, c.latitude], zoom: Math.max(9, map.getZoom()) }); panel(); }
     if (!inArea(c.latitude, c.longitude)) alert("You are outside the forecast area (the dashed box).");
     drawOver();
   }, () => alert("Your position isn't available. Allow location access in the browser and try again."), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
