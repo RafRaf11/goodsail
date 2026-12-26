@@ -137,4 +137,27 @@ class ShotsTest {
     @Test fun germanLight() = german("de-light", false)
     @Test @Config(sdk = [36], qualifiers = "sw711dp-w711dp-h1138dp-port-xhdpi") fun germanTall() = german("de-tall", true)
     @Test @Config(sdk = [36], qualifiers = "sw711dp-w1138dp-h711dp-land-xhdpi") fun germanWide() = german("de-wide", true)
+
+    /** Saving a section with pictures from the real services, then the map without a connection. */
+    private fun saving(theme: String, lang: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Lang.choose(c, lang); Sea.zoom = 0.0; Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).run { copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(16)); copyPixelsToBuffer(java.nio.ShortBuffer.allocate(8)) }; File(c.filesDir, "maps").deleteRecursively()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView; val b = tr("Save this part of the nautical chart", "Diesen Teil der Seekarte speichern")
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        fun press() { find(root, b)!!.performClick(); settle(4) }; fun dialog() = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        fun window(n: String) { val v = dialog()!!.window!!.decorView; val o = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(o)); File("build/shots").mkdirs(); File("build/shots/$theme-$n.png").outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 90, it) }; println("$n: ${texts(v)}") }
+        val sea = sea(root)!!; Sea.zoom = 5.0; sea.fling(); settle(4); press(); shot(m, "$theme-m0toolarge")
+        Sea.zoom = 13.2; sea.go(PLACES.first { it.name == "Avalon" }); sea.base = "chart"; settle(4); println(sea.box()); press(); window("m1ask"); dialog()!!.getButton(-1).performClick(); settle(20); shot(m, "$theme-m2busy"); press(); window("m3busy"); dialog()!!.dismiss()
+        Robolectric.buildService(Saving::class.java).create().startCommand(0, 1); settle(3); shadowOf(c.getSystemService(android.app.NotificationManager::class.java)).allNotifications.forEach { println("notification: ${it.extras.getCharSequence("android.title")} | ${it.extras.getCharSequence("android.text")}") }
+        val t = System.currentTimeMillis(); while (Maps.busy != null && System.currentTimeMillis() - t < 400_000) settle(10); settle(6); assertTrue(Maps.sections.single().done); println("$theme: ${(System.currentTimeMillis() - t) / 1000} s, ${Maps.sections.map { listOf(it.name, it.finest, it.done, it.bytes) }}"); shot(m, "$theme-m4done")
+        val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(6); val w = q.get().window.decorView; val box = scroll(w)!!; box.scrollTo(0, 100000); settle(4); box.scrollTo(0, box.scrollY - 1500); settle(4); shot(q.get(), "$theme-m5settings"); q.pause().stop().destroy()
+        // No connection: a new screen, and nothing but the saved pictures.
+        a.pause().stop().destroy(); File(c.cacheDir, "tiles").deleteRecursively(); for (k in listOf("http", "https")) { System.setProperty("$k.proxyHost", "127.0.0.1"); System.setProperty("$k.proxyPort", "9") }
+        val cut = try { java.net.URL("https://gis.charttools.noaa.gov/").openConnection().getInputStream().read(); false } catch (_: java.io.IOException) { true }; assertTrue("still online", cut)
+        val a2 = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val sea2 = sea(a2.get().window.decorView)!!
+        for ((n, z) in listOf("m6" to 13.2, "m7" to 16.5, "m8" to 11.0)) for (k in listOf("chart")) { sea2.base = k; Sea.zoom = z; sea2.go(PLACES.first { it.name == "Avalon" }); settle(8); shot(a2.get(), "$theme-$n$k") }
+        Maps.delete(c, Maps.sections[0]); settle(20); for (k in listOf("http", "https")) { System.clearProperty("$k.proxyHost"); System.clearProperty("$k.proxyPort") }; assertTrue(File(c.filesDir, "maps").list()!!.isEmpty()); println("left: ${File(c.filesDir, "maps").list()?.size} ${Maps.sections.size}"); a2.pause().stop().destroy(); Lang.choose(c, ""); s.stop(0)
+    }
+    @Test fun saveMapDark() = saving("dark", "de")
+    @Test fun saveMapLight() = saving("light", "en")
 }

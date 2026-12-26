@@ -85,6 +85,8 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         cx = mx(-118.95) + (free.right - free.left) / 2 / world; cy = my(33.5) + (free.bottom - free.top) / 2 / world; hold()
     }
     fun go(s: Spot, least: Double = 9.0) { zoom = max(zoom, least); cx = mx(s.lon) + (free.right - free.left) / 2 / world; cy = my(s.lat) + (free.bottom - free.top) / 2 / world; hold() }
+    /** What can be seen of the map between the bars. */
+    fun box() = Box(latOf(cy + (free.top - height / 2.0) / world), latOf(cy + (height / 2.0 - free.bottom) / world), lonOf(cx + (free.left - width / 2.0) / world), lonOf(cx + (width / 2.0 - free.right) / world))
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); painter.shutdown(); tiles.close() }
 
     // ---- drawing ----
@@ -151,7 +153,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         for (y in y0..y1) for (x in x0..x1) {
             val l = x * s - cx * world + width / 2.0; val t = y * s - cy * world + height / 2.0; val to = RectF(l.toFloat(), t.toFloat(), (l + s).toFloat() + .6f, (t + s).toFloat() + .6f)
             for (up in 0..7) {   // until the sharp one is there, a part of a coarser one
-                if (z - up < 3) break; val b = tiles.get(kind, z - up, x shr up, y shr up, up == 0 || up == 2 || photo && tiles.missing(kind, z - up + 1, x shr (up - 1), y shr (up - 1)) || kind == "chart" && z - up in 6..12 && tiles.has(z - up, x shr up, y shr up)) ?: continue
+                if (z - up < 3) break; val b = tiles.get(kind, z - up, x shr up, y shr up, up == 0 || up == 2 || photo && tiles.missing(kind, z - up + 1, x shr (up - 1), y shr (up - 1)) || kind == "chart" && (z - up in 6..12 && tiles.has(z - up, x shr up, y shr up) || Maps.has(z - up, x shr up, y shr up))) ?: continue
                 val q = b.width.toFloat() / (1 shl up); val fx = (x and ((1 shl up) - 1)) * q; val fy = (y and ((1 shl up) - 1)) * q
                 g.drawBitmap(b, Rect(fx.toInt(), fy.toInt(), ceil(fx + q).toInt(), ceil(fy + q).toInt()), to, pic); break
             }

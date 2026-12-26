@@ -145,4 +145,15 @@ class CoreTest {
         assertTrue(c.signs.size > 8000 && c.n > 40000 && c.dangers.size > 2000); assertTrue(c.signs.all { it.icon in c.icons }); assertTrue(c.signs.zipWithNext().all { (a, b) -> a.zoom <= b.zoom })
         val m = c.signs.first { it.icon == "safe" && it.name.startsWith("Newport Harbor") }; assertTrue(m.lit && "Mo(A)W 8s" in m.label); assertEquals(33.59, m.lat, .02)
     }
+
+    // ---- saved sections of the chart ----
+    private val harbour = Box(34.0, 33.93, -118.52, -118.42)
+    @Test fun offers() {
+        val coast = Box(33.8, 33.5, -118.4, -118.0); assertEquals(16, offer(harbour)!!.finest); assertTrue(offer(harbour)!!.count < 700); assertTrue(offer(coast)!!.finest in 14..15)
+        assertNull(offer(Box(45.0, 25.0, -130.0, -110.0))); assertNull(offer(Box(34.7, 32.4, -121.0, -117.0)))
+        for (b in listOf(harbour, coast)) offer(b)!!.let { o -> assertEquals(o.count, (6..o.finest).sumOf { tiles(b, it).size }); assertTrue(o.count <= MOST_TILES) }
+    }
+    @Test fun chartOfTheAppIsNotFetched() { assertTrue((6..12).all { tiles(harbour, it).isEmpty() }); assertFalse(tiles(harbour, 13).isEmpty()); assertFalse(tiles(Box(37.9, 37.7, -122.6, -122.3), 11).isEmpty()) }
+    @Test fun tilesCoverTheBox() { val b = harbour; val t = tiles(b, 14); val n = 1 shl 14
+        assertTrue(t.minOf { it.x } / n.toDouble() <= mx(b.w)); assertTrue((t.maxOf { it.x } + 1) / n.toDouble() >= mx(b.e)); assertTrue(t.minOf { it.y } / n.toDouble() <= my(b.n)); assertTrue((t.maxOf { it.y } + 1) / n.toDouble() >= my(b.s)) }
 }

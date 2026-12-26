@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 
 private val ESRI = mapOf("photo" to "World_Imagery", "streets" to "Reference/World_Transportation", "places" to "Reference/World_Boundaries_and_Places")
 
-/** Map pictures. The nautical chart up to zoom 12 is in the app, the rest comes from NOAA and Esri and is kept for later. */
+/** Map pictures. The nautical chart up to zoom 12 is in the app, sections the user saved are in [Maps], the rest comes from NOAA and Esri and is kept for a while. */
 class Tiles(private val c: Context, private val ready: () -> Unit) {
     private val memory = object : LruCache<String, Bitmap>(110_000_000) { override fun sizeOf(k: String, v: Bitmap) = v.allocationByteCount }
     private val asked = ConcurrentHashMap<String, Long>(); private val main = Handler(Looper.getMainLooper())
@@ -30,6 +30,7 @@ class Tiles(private val c: Context, private val ready: () -> Unit) {
     fun has(z: Int, x: Int, y: Int) = index.containsKey(key(z, x, y))
     private val dir = File(c.cacheDir, "tiles").apply { mkdirs() }
 
+    init { pool.execute { Maps.load(c); main.post(ready) } }
     private val none = ConcurrentHashMap.newKeySet<String>()
     /** There is no picture this fine of the place. */
     fun missing(kind: String, z: Int, x: Int, y: Int) = "$kind-$z-$x-$y" in none
@@ -44,6 +45,7 @@ class Tiles(private val c: Context, private val ready: () -> Unit) {
     }
     private fun load(kind: String, k: String, z: Int, x: Int, y: Int): Bitmap? {
         if (kind == "chart" && z <= 12) index[key(z, x, y)]?.let { o -> val b = ByteArray(chart.getInt(o + 4)); chart.duplicate().apply { position(chart.getInt(o)); get(b) }; return BitmapFactory.decodeByteArray(b, 0, b.size) }
+        if (kind == "chart") Maps.read(c, z, x, y)?.let { return it }
         val f = File(dir, k)
         if (f.exists()) BitmapFactory.decodeFile(f.path)?.let { f.setLastModified(System.currentTimeMillis()); return it }
         // NOAA's zoom counts from 2. Esri would send a grey picture for a missing one.

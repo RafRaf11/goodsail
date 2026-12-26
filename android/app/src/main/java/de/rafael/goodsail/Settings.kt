@@ -18,7 +18,13 @@ import kotlin.math.round
 class SettingsActivity : Activity() {
     private lateinit var page: SettingsPage
     private var symbols = false
-    override fun onCreate(b: Bundle?) { super.onCreate(b); page = SettingsPage(this, "Goodsail") { groups() }; page.show() }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); page = SettingsPage(this, "Goodsail") { groups() }; page.show(); if (phone) Thread { Maps.load(applicationContext) }.start() }
+    private val phone get() = resources.configuration.smallestScreenWidthDp < 600
+    private var shown = ""; private val maps: () -> Unit = { val k = "${Maps.busy?.id} ${Maps.sections.map { it.id to it.done }}"; if (k != shown) { shown = k; page.fill() } else percent?.text = working() }
+    private var percent: android.widget.TextView? = null
+    private fun working() = tr("Saving, ${(Maps.part * 100).toInt()} %", "Wird gespeichert, ${(Maps.part * 100).toInt()} %")
+    override fun onStart() { super.onStart(); if (phone) Maps.listeners += maps }
+    override fun onStop() { super.onStop(); Maps.listeners -= maps }
     override fun onRequestPermissionsResult(c: Int, p: Array<String>, r: IntArray) = page.fill()
 
     private fun SettingsPage.groups() {
@@ -49,7 +55,8 @@ class SettingsActivity : Activity() {
         fun t(k: String) = f?.head?.optJSONObject("runs")?.str(k)?.takeIf { it.isNotEmpty() }?.let { "${dayText(time(it))}, ${clock(time(it))}" } ?: tr("not available", "nicht verfügbar")
         group("Offline")
         note(if (f == null) tr("No forecast saved yet.", "Noch keine Vorhersage gespeichert.") else tr("Saved: the forecast until ${dayText(f.end)}, ${clock(f.end)}.", "Gespeichert: die Vorhersage bis ${dayText(f.end)}, ${clock(f.end)}."))
-        note(tr("The simple map, the nautical chart and the depths are part of the app. The closest harbour views and satellite pictures need a connection, but stay for a while once you've seen them.", "Die einfache Karte, die Seekarte und die Tiefen gehören zur App. Die nächsten Hafenansichten und Satellitenbilder brauchen eine Verbindung, bleiben aber eine Weile, wenn du sie einmal gesehen hast."))
+        if (phone) saved()
+        note(if (phone) tr("The simple map, the nautical chart and the depths are part of the app. For the closest harbour views of the chart, save a section with the arrow button on the map. Satellite pictures need a connection, but stay for a while once you've seen them.", "Die einfache Karte, die Seekarte und die Tiefen gehören zur App. Für die nächsten Hafenansichten der Seekarte kannst du einen Ausschnitt speichern: mit dem Pfeil-Knopf auf der Karte. Satellitenbilder brauchen eine Verbindung, bleiben aber eine Weile, wenn du sie einmal gesehen hast.") else tr("The simple map, the nautical chart and the depths are part of the app. The closest harbour views and satellite pictures need a connection, but stay for a while once you've seen them.", "Die einfache Karte, die Seekarte und die Tiefen gehören zur App. Die nächsten Hafenansichten und Satellitenbilder brauchen eine Verbindung, bleiben aber eine Weile, wenn du sie einmal gesehen hast."))
 
         group(tr("Where the data comes from", "Woher die Daten kommen"))
         for (s in listOf(tr("Wind: NOAA HRRR (${t("wind")}), after 48 h NBM (${t("wind_later")})", "Wind: NOAA HRRR (${t("wind")}), nach 48 h NBM (${t("wind_later")})"),
@@ -60,6 +67,17 @@ class SettingsActivity : Activity() {
             tr("Buoys, lights, rocks, wrecks and soundings: NOAA electronic charts of ${chart.made}. Buoys can be moved: the Local Notice to Mariners has the latest", "Tonnen, Leuchtfeuer, Felsen, Wracks und Lotungen: elektronische Karten der NOAA vom ${chart.made}. Tonnen können verlegt werden: Aktuelles steht in der Local Notice to Mariners"),
             tr("Chart: NOAA ENC, not for navigation. Depths: NOAA NCEI. Satellite: USGS and Esri. Coastline: © OpenStreetMap contributors", "Seekarte: NOAA ENC, nicht zum Navigieren. Tiefen: NOAA NCEI. Satellit: USGS und Esri. Küstenlinie: © OpenStreetMap-Mitwirkende"))) note(s)
         note(tr("Your position, compass, red line, home spot and limits stay on this device.", "Deine Position, der Kompass, die rote Linie, dein Heimatort und deine Grenzen bleiben auf diesem Gerät."))
+    }
+
+    /** The map sections saved on this phone. */
+    private fun SettingsPage.saved() { val a = this@SettingsActivity; percent = null
+        for (s in Maps.sections) { val now = Maps.busy?.id == s.id
+            own(column(tv(s.name, 15f), tv(tr("Nautical chart", "Seekarte") + ", ${Both.far(s.box.across).a} × ${Both.far(s.box.high).a}", 12.5f, false, Palette.mute),
+                tv(if (now) working() else if (s.done) "${megabytes(s.bytes)}, ${dayText(s.made)}" else tr("Not complete yet, ${megabytes(s.bytes)}", "Noch nicht vollständig, ${megabytes(s.bytes)}"), 12.5f, false, if (s.done || now) Palette.mute else Palette.amber).also { if (now) percent = it }))
+            if (now) button(tr("Stop", "Anhalten")) { Maps.stop() }
+            else own(row(*listOfNotNull(if (Maps.busy != null) null else if (s.done) btn(tr("Load again", "Neu laden")) { Maps.save(a, s.with(since = System.currentTimeMillis(), done = false)) } else btn(tr("Go on", "Weiterladen"), true) { Maps.save(a, s) },
+                btn(tr("Delete", "Löschen")) { android.app.AlertDialog.Builder(a).setMessage(tr("Delete the saved map \"${s.name}\"?", "Die gespeicherte Karte „${s.name}“ löschen?")).setNegativeButton(tr("Cancel", "Abbrechen"), null).setPositiveButton(tr("Delete", "Löschen")) { _, _ -> Maps.delete(a, s) }.show() }.apply { setTextColor(Palette.red) }).toTypedArray()))
+        }
     }
 }
 

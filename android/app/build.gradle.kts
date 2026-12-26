@@ -7,8 +7,8 @@ android {
         applicationId = "de.rafael.goodsail"
         minSdk = 28
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.8.0"
+        versionCode = 13
+        versionName = "0.9.0"
     }
     buildFeatures { buildConfig = true }
     // Installed builds are release ones: Android never optimises debuggable apps, they start and draw far slower. Same key as before.
