@@ -37,11 +37,14 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     var layer = "wind"; var base = "simple"; var time = 0L; var spot: Spot? = null; var me: Spot? = null; var levels: Map<String, Int> = emptyMap()
     var onTap: (Spot) -> Unit = {}; var onLeg: (Int) -> Unit = {}
     var routing = false; var ends = emptyList<Pair<String, Spot>>(); var way = emptyList<Point>(); var legs = emptyList<Leg>(); var leg = -1   // the route check
+    var lanes = true; var needle: View? = null   // the arrow at the own position is a view of its own: turning it doesn't draw the map again
     var free = Rect()  // paddings covered by bars and the panel
     private val d = resources.displayMetrics.density; private val tiles = Tiles(c.applicationContext) { invalidate() }
     private val world get() = 256.0 * d * 2.0.pow(zoom)
     private fun sx(lon: Double) = ((mx(lon) - cx) * world + width / 2.0).toFloat()
     private fun sy(lat: Double) = ((my(lat) - cy) * world + height / 2.0).toFloat()
+
+    override fun invalidate() { super.invalidate(); val m = me ?: return; needle?.let { it.translationX = sx(m.lon) - it.width / 2f; it.translationY = sy(m.lat) - it.height / 2f } }
 
     // ---- colours ----
     private val painter = Executors.newSingleThreadExecutor(); private var field: Bitmap? = null; private var wanted = ""
@@ -164,6 +167,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         val edge = RectF(sx(W), sy(N), sx(E), sy(S)); val bright = if (dark && base == "simple") 0xFF4FD1C5.toInt() else 0xFF0B7A6F.toInt()
         line.color = halo; line.strokeWidth = 4 * d; if (base != "simple") g.drawRect(edge, line); line.color = bright; line.strokeWidth = 2 * d; line.pathEffect = dashes; g.drawRect(edge, line); line.pathEffect = null
         if (zoom < 7.4) { write(g, "Forecast area", edge.centerX(), edge.top - 11 * d, 12.5f, Paint.Align.CENTER); taken += RectF(edge.centerX() - 46 * d, edge.top - 21 * d, edge.centerX() + 46 * d, edge.top) }
+        if (zoom >= FAR && lanes && base != "chart") drawAreas(g, if (dark && base == "simple") 0xF08AD0 else 0xA81E80)   // the chart has its own
         if (zoom < FAR) { taken += edge; drawNames(g, dark); dot(g, dark); return }
         val f = Store.fc ?: return; val n = f.hour(time)
 
@@ -201,6 +205,32 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         if (way.isNotEmpty()) drawWay(g, marks); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
         for ((p, x, al) in names) write(g, p.s.name, x, p.y, 13f, al)
         dot(g, dark)
+    }
+    private val zone = Path(); private val dotted = DashPathEffect(floatArrayOf(1.5f * d, 4 * d), 0f); private val dashed = DashPathEffect(floatArrayOf(6 * d, 4 * d), 0f); private val bounds = DashPathEffect(floatArrayOf(9 * d, 5 * d), 0f)
+    /** Shipping lanes and restricted areas in the magenta of nautical charts. Hatched: only with permission. Dashed: may be closed. Dotted: passing is fine. Same in app.js. */
+    private fun drawAreas(g: Canvas, ink: Int) {
+        val s = world; val ox = width / 2.0 - cx * s; val oy = height / 2.0 - cy * s; val m = 30.0 * d; val near = s / 360 / 60 / cos(33.5 * DEG) >= 4 * d
+        fun ink(a: Double) = ink or ((a * 255).toInt() shl 24)
+        for (a in geo.areas) {
+            if (a.kind == "wide" || !near && (a.kind == "rig" || a.kind == "note")) continue; val x0 = sx(a.w); val x1 = sx(a.e); val y0 = sy(a.n); val y1 = sy(a.s); if (x1 < 0 || y1 < 0 || x0 > width || y0 > height) continue
+            if (a.kind == "rig") { val x = sx(a.at!!.lon); val y = sy(a.at.lat); fill.color = this.ink; g.drawRect(x - 4 * d, y - 4 * d, x + 4 * d, y + 4 * d, fill); line.color = Color.WHITE; line.strokeWidth = 1.5f * d; g.drawRect(x - 4 * d, y - 4 * d, x + 4 * d, y + 4 * d, line); continue }
+            zone.rewind(); zone.fillType = Path.FillType.EVEN_ODD
+            for (q in a.shapes) { if (points.size < q.p.size) points = DoubleArray(q.p.size); for (i in 0 until q.p.size / 2) { points[2 * i] = q.p[2 * i] * s + ox; points[2 * i + 1] = q.p[2 * i + 1] * s + oy }
+                val o = clip(points, q.p.size, -m, -m, width + m, height + m); if (o.size < 6) continue; zone.moveTo(o[0].toFloat(), o[1].toFloat()); for (i in 1 until o.size / 2) zone.lineTo(o[2 * i].toFloat(), o[2 * i + 1].toFloat()); zone.close() }
+            val tint = when (a.kind) { "lane", "closed" -> .12; "zone" -> .3; "prec" -> .1; else -> 0.0 }; if (tint > 0) { fill.color = ink(tint); g.drawPath(zone, fill) }
+            if (a.kind != "zone" && (near || a.kind in ASK)) { line.color = ink(.9); line.strokeCap = Paint.Cap.BUTT; line.strokeWidth = (if (a.kind == "closed") 1.8f else 1.3f) * d; line.pathEffect = when (a.kind) { "closed" -> null; "note" -> dotted; "limited" -> dashed; else -> bounds }; g.drawPath(zone, line); line.pathEffect = null; line.strokeCap = Paint.Cap.ROUND }
+            if (a.kind == "closed") {
+                g.save(); g.clipPath(zone); val top = max(0f, y0); val h = min(height.toFloat(), y1) - top; val gap = 9 * d; line.color = ink(.6); line.strokeWidth = d
+                var x = floor((max(0f, x0) - h) / gap) * gap; while (x < min(width.toFloat(), x1)) { g.drawLine(x, top + h, x + h, top, line); x += gap }; g.restore()
+            }
+            if (near && a.flow.isNotEmpty()) {   // arrows the way the ships go
+                line.color = ink(.9); line.strokeWidth = 2 * d; shape.rewind(); var left = 45f * d
+                for ((p, q) in a.flow.zipWithNext()) { val px = sx(p.lon); val py = sy(p.lat); val n = hypot(sx(q.lon) - px, sy(q.lat) - py); val u = (sx(q.lon) - px) / n * d; val v = (sy(q.lat) - py) / n * d; var t = left
+                    while (t < n) { val x = px + u / d * t; val y = py + v / d * t; if (x > -20 * d && y > -20 * d && x < width + 20 * d && y < height + 20 * d) { shape.moveTo(x - u * 11, y - v * 11); shape.lineTo(x + u * 11, y + v * 11); shape.moveTo(x + u * 5 - v * 4.5f, y + v * 5 + u * 4.5f); shape.lineTo(x + u * 11, y + v * 11); shape.lineTo(x + u * 5 + v * 4.5f, y + v * 5 - u * 4.5f) }; t += 110 * d }
+                    left = t - n }
+                g.drawPath(shape, line)
+            }
+        }
     }
     /** The own position and the chosen spot. */
     private fun dot(g: Canvas, dark: Boolean) {
@@ -250,4 +280,10 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         val h = hits.minByOrNull { hypot(it.x - x, it.y - y) }?.takeIf { hypot(it.x - x, it.y - y) < 26 * d }; if (h != null) return if (h.leg >= 0) onLeg(h.leg) else onTap(h.s)
         val lat = latOf(cy + (y - height / 2.0) / world); val lon = lonOf(cx + (x - width / 2.0) / world); onTap(Spot(spotName(lat, lon), lat, lon))
     }
+}
+/** The arrow at the own position: where the phone points. It lies over the map and is only turned. */
+class Needle(c: Context) : View(c) {
+    private val d = resources.displayMetrics.density; private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND; strokeWidth = 3 * d }
+    private val tip = Path().apply { val m = 50 * d; moveTo(m, m - 47 * d); lineTo(m + 9.5f * d, m - 18 * d); quadTo(m, m - 24 * d, m - 9.5f * d, m - 18 * d); close() }
+    override fun onDraw(g: Canvas) { p.style = Paint.Style.FILL; p.color = 0xFF1769E0.toInt(); g.drawPath(tip, p); p.style = Paint.Style.STROKE; p.color = Color.WHITE; g.drawPath(tip, p) }
 }

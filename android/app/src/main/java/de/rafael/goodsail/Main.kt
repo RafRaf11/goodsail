@@ -8,6 +8,11 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -38,7 +43,7 @@ class MainActivity : Activity() {
         private var routing = false; private var leg = -1; private var pick: String? = null   // the route check: on, the chosen hour under way, which end the next tap sets
     }
     private val now get() = System.currentTimeMillis()
-    private lateinit var geo: Geo; private lateinit var sea: Sea; private lateinit var panel: LinearLayout; private lateinit var head: LinearLayout; private lateinit var top: LinearLayout; private lateinit var body: ScrollView; private lateinit var rest: LinearLayout
+    private lateinit var geo: Geo; private lateinit var sea: Sea; private lateinit var needle: Needle; private lateinit var panel: LinearLayout; private lateinit var head: LinearLayout; private lateinit var top: LinearLayout; private lateinit var body: ScrollView; private lateinit var rest: LinearLayout
     private lateinit var ageText: TextView; private lateinit var place: TextView; private lateinit var badge: TextView; private lateinit var why: TextView; private lateinit var whenText: TextView
     private lateinit var update: View; private lateinit var star: android.widget.ImageButton; private lateinit var close: View; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton
     private lateinit var root: FrameLayout; private lateinit var foot: View; private lateinit var controls: LinearLayout
@@ -66,7 +71,7 @@ class MainActivity : Activity() {
     private fun build() {
         root = FrameLayout(this).apply { setBackgroundColor(Palette.bg) }
         sea = Sea(this, geo).apply { layer = Prefs.get(context, "layer", "wind"); base = Prefs.get(context, "base", "simple"); contentDescription = "Map. Tap the place name below for a list of places."; onTap = { s -> choose(s) }; onLeg = { i -> under(i) } }
-        root.addView(sea, FrameLayout.LayoutParams(-1, -1))
+        root.addView(sea, FrameLayout.LayoutParams(-1, -1)); needle = Needle(this).apply { visibility = View.GONE }; root.addView(needle, FrameLayout.LayoutParams(dp(100), dp(100))); sea.needle = needle; needle.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sea.invalidate() }
         // Everything on the map is small, so the map stays visible: one bar with its colours at the top, round buttons at the right.
         ageText = tv("", 11.5f); update = sign(R.drawable.ic_update, "Update the forecast", Palette.bg, Palette.teal) { Store.update(this) }
         head = column(update, sign(R.drawable.ic_layers, "Map style", back = Palette.card) { styles() }, sign(R.drawable.ic_settings, "Settings", back = Palette.card) { settings() }).apply { for (i in 0 until childCount) (getChildAt(i).layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6) }
@@ -170,8 +175,12 @@ class MainActivity : Activity() {
     private fun card(t: String, x: Two, extra: String = "") = column(tv(t, 13f, false, Palette.mute), tv(x.a, 20f, true), tv(x.b, 15f), tv(extra, 12.5f, false, Palette.mute)).apply { background = round(Palette.card, 14); setPadding(dp(12), dp(10), dp(12), dp(10)) }
     private fun grid(k: List<View>) { val n = 2; for (i in k.indices step n) rest.addView(LinearLayout(this).apply { isBaselineAligned = false; for (j in 0 until n) addView(k.getOrNull(i + j) ?: View(context), LinearLayout.LayoutParams(0, -1, 1f).apply { if (j > 0) marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }) }
     private fun from(d: Double?, w: String = "from") = if (d == null) "" else "$w ${sector(d)} (${d.roundToInt()}°)"
+    private fun rule(a: Area, at: String?, ships: String?): View = column(*listOfNotNull(tv(a.name, 16f, true), at?.let { tv(it, 14f) }, tv(listOfNotNull(ships, a.text).joinToString(" "), 14f).apply { setPadding(0, dp(3), 0, 0) }, a.rule.takeIf { it.isNotEmpty() }?.let { tv(it, 12.5f, false, Palette.mute) }).toTypedArray()).apply {
+        val side = if (a.kind in ASK) Palette.amber else 0xFFA81E80.toInt(); background = android.graphics.drawable.LayerDrawable(arrayOf(round(side, 14), round(Palette.card, 14))).apply { setLayerInset(1, dp(5), 0, 0, 0) }; setPadding(dp(16), dp(10), dp(12), dp(10)); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+    }
     private fun details() {
         val s = spot ?: return; val f = Store.fc ?: return; if (!open) return; if (routing) return routeDetails(); val y = body.scrollY; rest.removeAllViews(); news = null; if (!inArea(s.lat, s.lon)) return rest.addView(note("There are no wind, wave, tide or warning data here. Tap a spot inside the dashed box.")); val v = f.at(f.hour(time), s.lat, s.lon); val warn = Store.warningsAt(this, s); if (!geo.onLand(s.lat, s.lon)) rest.addView(entry(s))
+        geo.areasAt(s).let { a -> if (a.isNotEmpty()) { rest.addView(title("Lanes and restricted areas here")); for (x in a) rest.addView(rule(x, null, x.flowAt(Point(s.lat, s.lon))?.let { "Ships go towards ${sector(it)} (${it.roundToInt()}°)." })) } }
         if (warn.isNotEmpty()) { rest.addView(title("Official warnings")); for (w in warn) { val more = note(w.text, Palette.ink).apply { visibility = View.GONE }
             rest.addView(cardBox(tv(w.event, 16f, true, levelColour(w.level)), note("${dayText(w.from)} ${clock(w.from)} to ${dayText(w.to)} ${clock(w.to)} · tap for the text"), more).apply { isClickable = true; isFocusable = true; setOnClickListener { more.visibility = if (more.visibility == View.GONE) View.VISIBLE else View.GONE } }) } }
         if (Store.warnings == null || now - Store.warningsMade > 6 * HOUR) rest.addView(note(if (Store.warnings == null) "Official warnings aren't loaded yet." else "Warnings were last checked ${age(now - Store.warningsMade)}. There may be new ones.", Palette.red))
@@ -243,9 +252,12 @@ class MainActivity : Activity() {
         fun two(x: Double?, f: (Double) -> Two) = x?.let(f) ?: Two("no data", "")
         fun pair(a: View, b: View) = box.addView(LinearLayout(this).apply { isBaselineAligned = false; addView(a, LinearLayout.LayoutParams(0, -1, 1f)); addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         fun leave(t: Long, s: String) = box.addView(row(tv(s, 15f).grow(), btn("Leave ${clock(t)}") { setTime(t) }))
-        box.addView(title("Leaving ${day(time)}")); pair(card("Arrival", Two(weekday(v.arrive, time), "${lasts(v.legs.last().s.h)} under way"), dayText(v.arrive)), card("Distance", Both.far(p.nm), "around land and shallow water"))
+        box.addView(title("Leaving ${day(time)}")); pair(card("Arrival", Two(weekday(v.arrive, time), "${lasts(v.legs.last().s.h)} under way"), dayText(v.arrive)), card("Distance", Both.far(p.nm), "round land, shallow water and closed areas"))
         pair(card("Strongest wind", two(v.wind, Both::speed), v.gust?.let { "gusts ${Both.speed(it)}" } ?: ""), card("Highest waves", two(v.wave, Both::height)))
         if (v.ahead > 0) box.addView(note("The wind comes from ahead in ${v.ahead} of ${v.legs.size} hours. Tacking takes longer than shown here."))
+        if (p.danger.passes.isNotEmpty()) {
+            fun at(nm: Double) = weekday(time + (nm / speed * HOUR).toLong(), time)
+            box.addView(title("Lanes and restricted areas on the way")); for (x in p.danger.passes) { val a = at(x.from); val z = at(x.to); box.addView(rule(x.a, if (a == z) "at $a" else "$a to $z", x.side?.let { "Ships come $it." })) } }
         box.addView(title("When to leave")); val good = windows(p.slots, 1); val b = best(p.slots, time)
         for (w in good.take(6)) leave(w.first, "${dayText(w.first)}: ${clock(w.first)}" + if (w.last - w.first > HOUR) " to ${clock(w.last - HOUR)}" else "")
         if (good.isNotEmpty()) box.addView(note("Good all the way and in daylight, for departures on the hour.")) else { box.addView(note("No departure in this forecast is good all the way in daylight.")); if (b.level != BAD && b.t != time) leave(b.t, "Best one: ${day(b.t)} (${WORDS[b.level].lowercase()})") }
@@ -255,7 +267,7 @@ class MainActivity : Activity() {
                 tv(listOfNotNull(l.v.wave?.let { "waves ${Both.height(it)}" } ?: "no wave forecast", if (l.day) null else "dark").joinToString(", "), 13f, false, Palette.mute), tv(if (i == v.legs.size - 1) "Arrival" else if (i == 0) "Departure" else "after ${Both.far(l.s.nm)}", 13f, false, Palette.mute))
             box.addView(row(tv(weekday(l.t, time), 15f, true).apply { width = dp(58) }, tv(MARKS[l.level], 18f, true, levelColour(l.level)).apply { width = dp(28); gravity = Gravity.CENTER }, info.grow()).apply { background = pressable(if (i == leg) Palette.cardHi else Palette.card, 12); setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true; isFocusable = true; contentDescription = "${weekday(l.t, time)}: ${WORDS[l.level]}, show on the map"; setOnClickListener { if (!wide) slide(false); under(i) } }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
-        box.addView(note("For planning only, not for navigation. The way is a rough one: it knows land and shallow water, but not shipping lanes, restricted areas or buoys. Your boat speed is taken as constant, without current. All times are Pacific time."))
+        box.addView(note("For planning only, not for navigation. The way is a rough one: round land, shallow water and closed areas, and across shipping lanes the short way. It doesn't know buoys, other boats or closures announced by radio. Your boat speed is taken as constant, without current. All times are Pacific time."))
     }
 
     // ---- position: only while the app is open, never sent anywhere ----
@@ -266,13 +278,23 @@ class MainActivity : Activity() {
         if (follow) { follow = false; sea.go(s); if (!routing) choose(s); if (!inArea(s.lat, s.lon)) Toast.makeText(this, "You are outside the forecast area (the dashed box).", Toast.LENGTH_LONG).show() }
         else if (!routing && spot?.name == "My position" && miles(spot!!.lat, spot!!.lon, s.lat, s.lon) > .1) choose(s)
     }
+    // The compass turns the arrow while the position is shown.
+    private var heading = -1.0; private val matrix = FloatArray(9)
+    private val compass = object : SensorEventListener {
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+        override fun onSensorChanged(e: SensorEvent) {
+            val s = sea.me ?: return; SensorManager.getRotationMatrixFromVector(matrix, e.values); @Suppress("DEPRECATION") val turn = (if (Build.VERSION.SDK_INT >= 30) display?.rotation ?: 0 else windowManager.defaultDisplay.rotation) * 90
+            val h = (facing(matrix, turn) ?: return) + GeomagneticField(s.lat.toFloat(), s.lon.toFloat(), 0f, now).declination; heading = if (heading < 0) (h + 360) % 360 else swing(heading, h, .25); needle.rotation = heading.toFloat(); needle.visibility = View.VISIBLE
+        }
+    }
+    private fun turning(on: Boolean) { val m = getSystemService(SensorManager::class.java); m.unregisterListener(compass); if (on) m.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { m.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI) } }
     private fun granted() = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     private fun locate() { if (!granted()) return requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1); follow = true; watching = true; watch() }
     @SuppressLint("MissingPermission") private fun watch() {
         val m = getSystemService(LocationManager::class.java); val p = m.getProviders(true).filter { it != LocationManager.PASSIVE_PROVIDER }
         if (p.isEmpty()) { follow = false; Toast.makeText(this, "Location is switched off on this phone.", Toast.LENGTH_LONG).show(); return }
         m.removeUpdates(listener); var asked = false; for (x in p) try { m.requestLocationUpdates(x, 5000, 10f, listener); asked = true } catch (_: SecurityException) { /* only the rough position is allowed */ }
-        if (!asked) return
+        if (!asked) return; turning(true)
         p.mapNotNull { try { m.getLastKnownLocation(it) } catch (_: SecurityException) { null } }.filter { now - it.time < 120_000 }.maxByOrNull { it.time }?.let(::position) ?: Toast.makeText(this, "Looking for your position…", Toast.LENGTH_SHORT).show()
     }
     override fun onRequestPermissionsResult(code: Int, p: Array<String>, r: IntArray) { if (code == 1) { if (granted()) locate() else Toast.makeText(this, "Without location access the map can't show your position.", Toast.LENGTH_LONG).show() } }
@@ -281,8 +303,8 @@ class MainActivity : Activity() {
     private val changed: () -> Unit = { all() }
     private val net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { main.post { if (Store.failed) Store.update(this@MainActivity) } } }
     private val minute = object : Runnable { override fun run() { ages(); if (now - Store.obsMade > 30 * 60_000 && !Store.failed) Store.update(this@MainActivity); if (Store.fc != null && time < Store.first()) all(); main.postDelayed(this, 60_000) } }
-    override fun onStart() { super.onStart(); Store.listeners += changed; all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
-    override fun onStop() { super.onStop(); play(false); Store.listeners -= changed; main.removeCallbacks(minute); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net); getSystemService(LocationManager::class.java).removeUpdates(listener) }
+    override fun onStart() { super.onStart(); Store.listeners += changed; sea.lanes = Prefs.on(this, "lanes"); all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
+    override fun onStop() { super.onStop(); play(false); Store.listeners -= changed; main.removeCallbacks(minute); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net); getSystemService(LocationManager::class.java).removeUpdates(listener); turning(false) }
     @Deprecated("") override fun onBackPressed() { if (open && !wide) slide(false) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
     private fun settings() = startActivity(Intent(this, SettingsActivity::class.java))
 }

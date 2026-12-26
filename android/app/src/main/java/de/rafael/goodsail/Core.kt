@@ -1,6 +1,7 @@
 package de.rafael.goodsail
 
 // Data and rules without any screen in it. Same rules as server/static/core.js: change both together.
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -178,16 +179,65 @@ class Buoy(val id: String, val name: String, val lat: Double, val lon: Double, v
 fun miles(a: Double, b: Double, c: Double, d: Double): Double { val s = sin((c - a) * DEG / 2).pow(2) + cos(a * DEG) * cos(c * DEG) * sin((d - b) * DEG / 2).pow(2); return 2 * 3440.065 * asin(sqrt(s)) }
 fun spotName(lat: Double, lon: Double): String { fun m(x: Double, p: String, q: String): String { val t = (abs(x) * 600).roundToLong(); return "${t / 600}° ${r(t % 600 / 10.0, 1)}′ ${if (x < 0) q else p}" }; return "${m(lat, "N", "S")}, ${m(lon, "E", "W")}" }
 
+// ---- shipping lanes and restricted areas ---- areas.json, see tools/build_areas.py; same rules and numbers as in core.js
+/** Kinds: lane, zone (between lanes), prec (ships cross), closed (only with permission), limited (open unless the Navy closes it), note, wide (a note, not drawn), rig. */
+class Area(val kind: String, val name: String, val text: String, val rule: String, val rings: List<Ring>, val flow: List<Point>, val at: Point?) {
+    val w = rings.minOf { it.w }; val e = rings.maxOf { it.e }; val s = rings.minOf { it.s }; val n = rings.maxOf { it.n }
+    val shapes = rings.map { r -> Shape(9, DoubleArray(r.x.size * 2) { if (it % 2 == 0) mx(r.x[it / 2]) else my(r.y[it / 2]) }) }   // for the map
+    fun has(lat: Double, lon: Double) = lon in w..e && lat in s..n && rings.count { it.has(lon, lat) } % 2 == 1
+    /** Which way the ships go in a lane, at the part of it nearest to p. */
+    fun flowAt(p: Point): Double? {
+        val k = cos(p.lat * DEG); var best = Double.MAX_VALUE; var out: Double? = null
+        for ((a, b) in flow.zipWithNext()) { val x = (b.lon - a.lon) * k; val y = b.lat - a.lat; val f = (((p.lon - a.lon) * k * x + (p.lat - a.lat) * y) / (x * x + y * y)).coerceIn(0.0, 1.0); val d = hypot((p.lon - a.lon) * k - f * x, p.lat - a.lat - f * y); if (d < best) { best = d; out = course(a, b) } }
+        return out
+    }
+}
+fun areas(json: String): List<Area> { val a = JSONArray(json); return List(a.length()) { i -> val o = a.getJSONObject(i); val r = o.getJSONArray("r"); val d = o.optJSONArray("d")
+    Area(o.getString("k"), o.getString("n"), o.getString("t"), o.optString("c"), List(r.length()) { r.getJSONArray(it).let { g -> Ring(DoubleArray(g.length()) { k -> g.getJSONArray(k).getDouble(0) }, DoubleArray(g.length()) { k -> g.getJSONArray(k).getDouble(1) }) } },
+        if (d == null) emptyList() else List(d.length()) { d.getJSONArray(it).let { p -> Point(p.getDouble(1), p.getDouble(0)) } }, o.optJSONArray("p")?.let { Point(it.getDouble(1), it.getDouble(0)) }) } }
+/** What half a mile costs there when looking for a way: so it crosses lanes the short way and goes round what may be closed, with every square of the grid it touches. */
+private val TOLL = mapOf("lane" to 4, "zone" to 4, "prec" to 3, "limited" to 60, "closed" to 120, "rig" to 120); private const val STEEP = 30.0
+val ASK = linkedMapOf("closed" to "permission needed", "limited" to "ask first", "rig" to "very close")   // what makes a trip at least "caution"
+private fun reasons(a: List<Area>) = ASK.mapNotNull { (k, s) -> a.filter { it.kind == k }.map { it.name }.distinct().takeIf { it.isNotEmpty() }?.let { "$s: ${it.joinToString(", ")}" } }
+/** A rating at a spot inside these areas: good weather alone doesn't make it a good place to go. */
+fun Rating.there(a: List<Area>): Rating { val w = reasons(a); return if (w.isEmpty()) this else if (level == GOOD) Rating(CARE, w) else Rating(level, w + why) }
+/** Where the ships of a lane come from for a boat on this heading. */
+fun side(head: Double, ships: Double): String { val a = (ships + 180 - head + 720) % 360; return if (a < 30 || a > 330) "from ahead" else if (a > 150 && a < 210) "from behind" else if (a < 180) "from the right" else "from the left" }
+/** One area on the way: from and to in miles after the start. */
+class Pass(val a: Area, val from: Double, var to: Double, val side: String? = null)
+/** What the way leads through, in order. The zone between two lanes only counts at an end, a mere corner only where asking is needed. */
+fun passes(way: List<Point>, areas: List<Area>): List<Pass> {
+    val nm = long(way); val n = max(1, ceil(nm / .05).toInt()); val out = ArrayList<Pass>()
+    for (k in 0..n) { val d = nm * k / n; val p = along(way, d); for (a in areas) if (a.has(p.lat, p.lon)) { val o = out.findLast { it.a === a }; if (o != null && d - o.to < .5) o.to = d else out += Pass(a, d, d) } }
+    return out.filter { it.a.kind in ASK || it.from == 0.0 || it.to == nm || it.a.kind != "zone" && it.to - it.from > .3 }.map { o -> val p = along(way, (o.from + o.to) / 2); Pass(o.a, o.from, o.to, o.a.flowAt(Point(p.lat, p.lon))?.let { side(p.head, it) }) }
+}
+
+// ---- compass ----
+/** Where the phone points, 0 to 360 from the matrix' north (phone to east, north and up). Works flat (upper edge) and upright (back), also between. [turn]: how far the screen is turned. */
+fun facing(m: FloatArray, turn: Int = 0): Double? { val u = sin(turn * DEG); val v = cos(turn * DEG); val x = m[0] * u + m[1] * v - m[2]; val y = m[3] * u + m[4] * v - m[5]; return if (hypot(x, y) < .2) null else (atan2(x, y) / DEG + 360) % 360 }
+/** A part of the way from one direction to another, the short way round. */
+fun swing(from: Double, to: Double, part: Double) = (from + (((to - from) % 360 + 540) % 360 - 180) * part + 360) % 360
+
 // ---- route check ---- same rules and numbers as in core.js
 const val SHALLOW = 10; private const val NEAR = 1.0; private const val HARD = 400.0
 class Point(val lat: Double, val lon: Double)
 fun miles(a: Point, b: Point) = miles(a.lat, a.lon, b.lat, b.lon)
-/** A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400. So there is always a way,
+/** A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400, lanes and restricted areas what TOLL says. So there is always a way,
  *  also out of a harbour that is narrower than the grid; what's left of it on land is reported by [voyage]. */
-class Way(private val land: (Double, Double) -> Boolean, private val depth: (Double, Double) -> Int?, rings: List<Ring> = emptyList()) {
+class Way(private val land: (Double, Double) -> Boolean, private val depth: (Double, Double) -> Int?, rings: List<Ring> = emptyList(), areas: List<Area> = emptyList()) {
     private val s = 32.3; private val w = -121.02; private val ny = 488; private val nx = 674; private val dy = .005; private val dx = .006
     private val c = ByteArray(ny * nx); private val looks = arrayOf(.5 to .5, .1 to .1, .1 to .9, .9 to .1, .9 to .9)   // where a square is looked at
     init { for (g in rings) if (g.e - g.w < .01 && g.n - g.s < .01) { val j = floor(((g.s + g.n) / 2 - s) / dy).toInt(); val i = floor(((g.w + g.e) / 2 - w) / dx).toInt(); if (j in 0 until ny && i in 0 until nx) mark(j * nx + i, 2) } }   // rocks can lie between the points looked at
+    private val toll = ByteArray(ny * nx) { 2 }
+    init {
+        fun put(j: Int, i: Int, t: Int) { if (j >= 0 && i >= 0 && j < ny && i < nx) toll[j * nx + i] = max(toll[j * nx + i].toInt(), t).toByte() }
+        for (a in areas) { val t = TOLL[a.kind] ?: continue
+            if (t > 4) for (r in a.rings) for (i in 1 until r.x.size) { val n = ceil(max(abs(r.x[i] - r.x[i - 1]) / dx, abs(r.y[i] - r.y[i - 1]) / dy) * 4).toInt() + 1; for (q in 0..n) put(floor((r.y[i - 1] + (r.y[i] - r.y[i - 1]) * q / n - s) / dy).toInt(), floor((r.x[i - 1] + (r.x[i] - r.x[i - 1]) * q / n - w) / dx).toInt(), t) }
+            var j = max(0, floor((a.s - s) / dy).toInt()); while (j < ny && s + j * dy <= a.n) {
+                val y = s + (j + .5) * dy; val xs = ArrayList<Double>(); for (r in a.rings) for (i in 1 until r.x.size) if ((r.y[i - 1] > y) != (r.y[i] > y)) xs += (r.x[i] - r.x[i - 1]) * (y - r.y[i - 1]) / (r.y[i] - r.y[i - 1]) + r.x[i - 1]; xs.sort()
+                for (n in 0 until xs.size - 1 step 2) { var i = max(0, ceil((xs[n] - w) / dx - .5).toInt()); while (i < nx && w + (i + .5) * dx < xs[n + 1]) put(j, i++, t) }
+                j++ } }
+    }
     private fun mark(k: Int, bit: Int) { c[k] = (c[k].toInt() or bit).toByte() }
     private fun blocked(j: Int, i: Int): Boolean {
         if (j < 0 || i < 0 || j >= ny || i >= nx) return false; val k = j * nx + i
@@ -197,7 +247,7 @@ class Way(private val land: (Double, Double) -> Boolean, private val depth: (Dou
     private fun cost(j: Int, i: Int): Double {
         if (j < 0 || i < 0 || j >= ny || i >= nx) return HARD; val k = j * nx + i
         if (c[k].toInt() and 12 == 0) mark(k, if ((-2..2).any { y -> (-2..2).any { x -> blocked(j + y, i + x) } }) 8 else 4)
-        return if (blocked(j, i)) HARD else if (c[k].toInt() and 8 != 0) 2.0 else 1.0
+        return if (blocked(j, i)) HARD else (if (c[k].toInt() and 8 != 0) 2.0 else 1.0) * toll[k] / 2
     }
     /** Miles times cost along the straight line; stops counting above [most]. */
     private fun straight(a: Point, b: Point, most: Double = Double.MAX_VALUE): Double {
@@ -215,7 +265,8 @@ class Way(private val land: (Double, Double) -> Boolean, private val depth: (Dou
         while (q.n > 0) {
             val k = q.pop(); if (k == to) break; if (shut[k]) continue; shut[k] = true; val j = k / nx; val i = k % nx; val here = cost(j, i)
             for (y in -1..1) for (x in -1..1) { val jj = j + y; val ii = i + x; if (x == 0 && y == 0 || jj < 0 || ii < 0 || jj >= ny || ii >= nx) continue; val m = jj * nx + ii; if (shut[m]) continue
-                val d = g[k] + hypot(y * h, x * v) * (if (x != 0 && y != 0 && (blocked(jj, i) || blocked(j, ii))) HARD else (here + cost(jj, ii)) / 2); if (d < g[m]) { g[m] = d; back[m] = k; q.push(d + left(jj, ii), m) } }
+                // Between two squares by the corner: what's costly on either side counts in full.
+                val e = if (x != 0 && y != 0) max(cost(jj, i), cost(j, ii)) else 0.0; val d = g[k] + hypot(y * h, x * v) * max(if (e >= STEEP) e else 0.0, (here + cost(jj, ii)) / 2); if (d < g[m]) { g[m] = d; back[m] = k; q.push(d + left(jj, ii), m) } }
         }
         val p = ArrayList<Point>(); p += b; var k = back[to]; while (k >= 0 && k != from) { p += Point(s + (k / nx + .5) * dy, w + (k % nx + .5) * dx); k = back[k] }; p += a; p.reverse()
         // Straight pieces as long as they cost hardly more than the steps they replace. The 3 is less than one look at land costs.
@@ -241,12 +292,12 @@ fun along(way: List<Point>, nm: Double, h: Double = 0.0): Stop {
 }
 /** One stop for each hour under way and one for the arrival. */
 fun stops(way: List<Point>, speed: Double): List<Stop> { val nm = long(way); val h = nm / speed; val out = ArrayList<Stop>(); var k = 0; while (k < h - .1) { out += along(way, k * speed, k.toDouble()); k++ }; out += along(way, nm, h); return out }
-class Danger(val land: Double = 0.0, val shallow: Int? = null)
+class Danger(val land: Double = 0.0, val shallow: Int? = null, val passes: List<Pass> = emptyList())
 /** Land and shallow water more than a mile away from both ends. The harbours themselves are left to the chart. */
-fun hazards(way: List<Point>, land: (Double, Double) -> Boolean, depth: (Double, Double) -> Int?): Danger {
+fun hazards(way: List<Point>, land: (Double, Double) -> Boolean, depth: (Double, Double) -> Int?, areas: List<Area> = emptyList()): Danger {
     val nm = long(way); var on = 0.0; var least: Int? = null; var d = NEAR
     while (d <= nm - NEAR) { val p = along(way, d); if (land(p.lat, p.lon)) on += .1 else { val ft = depth(p.lat, p.lon); if (ft != null && ft < SHALLOW && (least == null || ft < least)) least = max(0, ft) }; d += .1 }
-    return Danger(on, least)
+    return Danger(on, least, passes(way, areas))
 }
 /** How the wind comes in: 0 from ahead, 180 from behind. */
 fun windAngle(head: Double, wdir: Double?) = wdir?.let { abs((it - head + 540) % 360 - 180) }
@@ -268,6 +319,7 @@ fun voyage(list: List<Stop>, dep: Long, end: Long, at: (Stop, Long) -> Pair<Hour
     val arrive = legs.last().t; val worst = legs.reduce { a, b -> if (ORDER[b.level] > ORDER[a.level]) b else a }; val night = dark(legs); val why = ArrayList<String>(); var level = worst.level
     if (arrive > end) { why += "the forecast ends before you arrive"; if (level != BAD) level = NONE }
     if (danger.land > .25) { why += "the way crosses land for ${Both.far(danger.land)}"; level = BAD }
+    val ask = reasons(danger.passes.map { it.a }); if (ask.isNotEmpty()) { why += ask; if (level == GOOD) level = CARE }
     if (worst.level != GOOD && !(arrive > end && worst.level == NONE)) { val same = legs.filter { it.level == worst.level }; val a = clock(same[0].t); val b = clock(same.last().t); why += "${if (a == b) "at $a" else "between $a and $b"}: ${worst.rating.why.joinToString(", ")}" }
     if (danger.shallow != null) { why += "shallow water on the way, about ${Both.depth(danger.shallow.toDouble())}"; if (level == GOOD) level = CARE }
     if (night.isNotEmpty()) { why += night; if (level == GOOD) level = CARE }

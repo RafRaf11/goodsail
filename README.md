@@ -1,7 +1,8 @@
 # Goodsail
 
 Is it good to sail? Wind, gusts, waves, currents, tides, buoys and official warnings for Southern California
-(Point Conception to the Mexican border), with a rating for a keelboat. Works offline with the last 3-day forecast.
+(Point Conception to the Mexican border), with a rating for a keelboat, a route check
+and NOAA's shipping lanes and restricted areas. Works offline with the last 3-day forecast.
 
 Live: https://sail.rmanhart.org. All data comes free from NOAA. For planning, not for navigation.
 

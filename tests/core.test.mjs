@@ -29,7 +29,7 @@ test("roads and lakes", async () => { const { readFileSync } = await import("nod
 test("land index agrees with the plain check", async () => { const { readFileSync } = await import("node:fs"); const fs = JSON.parse(readFileSync(new URL("../server/static/map.json", import.meta.url))).land.features; const has = C.landIndex(fs); for (let i = 0; i < 1500; i++) { const x = -121 + ((i * 0.618) % 1) * 4, y = 32.3 + ((i * 0.414) % 1) * 2.4; assert.equal(has(x, y), fs.some((f) => C.inside(f.geometry, x, y))); } });
 
 // ---- route check ---- the same cases as in CoreTest.kt
-const sea = async () => { const { readFileSync } = await import("node:fs"); const get = (n) => { const b = readFileSync(new URL("../server/static/" + n, import.meta.url)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); }; const f = JSON.parse(new TextDecoder().decode(get("map.json"))).land.features, land = C.landIndex(f), depth = new C.Depth(get("depth.bin")); return { land, depth, way: new C.Way(land, depth, f) }; };
+const sea = async () => { const { readFileSync } = await import("node:fs"); const get = (n) => { const b = readFileSync(new URL("../server/static/" + n, import.meta.url)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); }; const f = JSON.parse(new TextDecoder().decode(get("map.json"))).land.features, land = C.landIndex(f), depth = new C.Depth(get("depth.bin")); const areas = new C.Areas(JSON.parse(new TextDecoder().decode(get("areas.json")))); return { land, depth, areas, way: new C.Way(land, depth, f), careful: new C.Way(land, depth, f, areas) }; };
 const spot = (n) => C.PLACES.find((p) => p.name === n), near = (a, b, d) => assert.ok(Math.abs(a - b) <= d, `${a} is not ${b}`);
 test("a way round land between all places", async () => {
   const { land, depth, way: w } = await sea();
@@ -53,3 +53,27 @@ test("rating of a whole trip", () => {
   v = go(null, Date.parse("2026-12-26T23:00:00Z")); assert.equal(v.level, 2); assert.deepEqual(v.why, ["in the dark from 17:00"]); v = go(null, Date.parse("2026-12-26T14:00:00Z")); assert.deepEqual(v.why, ["in the dark until 07:00"]); assert.deepEqual(go(null, Date.parse("2026-12-26T06:00:00Z")).why, ["in the dark all the way"]);
 });
 test("best departure", () => { const s = [[0, 3, true], [1, 1, false], [2, 2, true], [3, 1, true], [4, 1, true], [5, 0, true]].map(([t, level, day]) => ({ t, level, day })); assert.equal(C.best(s, 0).t, 3); assert.equal(C.best(s, 5).t, 4); assert.equal(C.best([s[0], s[2], s[5]], 5).t, 2); assert.equal(C.best([s[0], s[5]], 0).t, 5); });
+
+// ---- shipping lanes, restricted areas, compass ---- the same cases as in CoreTest.kt
+test("restricted areas are left alone, lanes are crossed the short way", async () => {
+  const { land, depth, areas, way, careful: w } = await sea(), ends = { "San Miguel Island": "limited", "San Clemente Island": "closed", "San Nicolas Island": "limited" };
+  assert.deepEqual(areas.at(33.45, -118.17).map((a) => a.n), ["Southbound shipping lane"]); assert.deepEqual(areas.at(33.46, -118.13).map((a) => a.k), ["zone"]); assert.deepEqual(areas.at(33.65, -118.2).map((a) => a.k), ["prec"]);
+  assert.deepEqual(areas.at(32.95, -118.6).map((a) => a.k), ["closed"]); assert.deepEqual(areas.at(32.9, -118.47), []); assert.deepEqual(areas.at(33.9, -118.6), []); // on San Clemente Island itself, and in open water
+  for (const a of C.PLACES) for (const b of C.PLACES) if (a !== b) { const p = w.find(a, b), h = C.hazards(p, land, depth), n = `${a.name} to ${b.name}`; assert.equal(h.land, 0, n); assert.equal(h.shallow, null, n); assert.ok(C.long(p) < C.long(way.find(a, b)) * 1.15, n);
+    assert.deepEqual(C.passes(p, areas).filter((x) => C.asks(x.a.k)).map((x) => x.a.k).sort(), [ends[a.name], ends[b.name]].filter(Boolean).sort(), n); }
+  assert.deepEqual(C.passes(w.find(spot("Marina del Rey"), spot("Avalon")), areas).map((x) => [x.a.n, x.side]), [["North-westbound shipping lane", "from the left"], ["South-eastbound shipping lane", "from the right"]]);
+  assert.deepEqual(C.passes(w.find(spot("Avalon"), spot("Marina del Rey")), areas).map((x) => [x.a.n, x.side]), [["South-eastbound shipping lane", "from the left"], ["North-westbound shipping lane", "from the right"]]);
+  const lane = areas.list.find((a) => a.n === "North-westbound shipping lane"); near(C.flow(lane, { lat: 33.64, lon: -118.31 }), 270, 1); near(C.flow(lane, { lat: 33.9, lon: -118.9 }), 300, 1.5); near(C.flow(lane, { lat: 34.3, lon: -120.3 }), 285, 1.5);
+  assert.deepEqual([C.side(0, 270), C.side(0, 90), C.side(90, 270), C.side(90, 90)], ["from the right", "from the left", "from ahead", "from behind"]);
+});
+test("a restricted area makes a trip caution", () => {
+  const s = C.stops(line, 10), t = Date.parse("2026-12-26T18:00:00Z"), go = (...k) => C.voyage(s, t, t + 1e9, () => ({ v: { ...calm, wdir: 0 }, warnings: [] }), C.LIMITS, { land: 0, shallow: null, passes: k.map((x, i) => ({ a: { k: x, n: "Area " + i } })) });
+  assert.equal(go("lane", "prec", "note", "wide").level, 1); let v = go("closed", "limited", "limited"); assert.equal(v.level, 2); assert.deepEqual(v.why, ["permission needed: Area 0", "ask first: Area 1, Area 2"]);
+  const at = (level, ...k) => C.there({ level, why: ["w"] }, k.map((x) => ({ k: x, n: "X" }))); assert.deepEqual(at(1, "lane"), { level: 1, why: ["w"] }); assert.deepEqual(at(1, "closed"), { level: 2, why: ["permission needed: X"] }); assert.deepEqual(at(3, "limited"), { level: 3, why: ["ask first: X", "w"] });
+});
+test("compass", () => {
+  const f = (a, b, g, turn) => C.facing(C.turned(a, b, g), turn); near(f(0, 0, 0), 0, 1e-9); near(f(90, 0, 0), 270, 1e-9); near(f(270, 45, 0), 90, 1e-9); near(f(200, 90, 0), 160, 1e-9); near(f(30, 60, 0), 330, 1e-9);
+  near(f(0, 0, 0, 90), 90, 1e-9); near(f(0, 0, 0, 270), 270, 1e-9); // on its side the right or left edge is up
+  near(C.declination(33.98, -118.45), 11.35, 0.1); near(C.declination(32.7, -117.2), 10.85, 0.1); near(C.declination(34.4, -120.5), 11.82, 0.1);
+  near(C.swing(350, 10, 0.5), 0, 1e-9); near(C.swing(10, 350, 0.25), 5, 1e-9); near(C.swing(90, 180, 1), 180, 1e-9);
+});

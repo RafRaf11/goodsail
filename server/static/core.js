@@ -179,14 +179,71 @@ export function age(ms) {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
 }
 
+// ---- shipping lanes and restricted areas ---- reads areas.json, see tools/build_areas.py
+// Kinds: lane, zone (between lanes), prec (ships cross), closed (only with permission), limited (open unless the Navy closes it), note, wide (a note, not drawn), rig.
+// What half a mile costs there when looking for a way: so it crosses lanes the short way and goes round what may be closed, with every square of the grid it touches.
+const TOLL = { lane: 4, zone: 4, prec: 3, limited: 60, closed: 120, rig: 120 };
+const odd = (rings, x, y) => { let hit = false; for (const r of rings) for (let i = 1; i < r.length; i++) { const [ax, ay] = r[i - 1], [bx, by] = r[i]; if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) hit = !hit; } return hit; };
+export class Areas {
+  constructor(list = []) { this.list = list.map((a) => { const x = a.r.flat().map((p) => p[0]), y = a.r.flat().map((p) => p[1]); return { ...a, x0: Math.min(...x), x1: Math.max(...x), y0: Math.min(...y), y1: Math.max(...y) }; }); }
+  at(lat, lon) { return this.list.filter((a) => lon >= a.x0 && lon <= a.x1 && lat >= a.y0 && lat <= a.y1 && odd(a.r, lon, lat)); }
+  // The tolls on the grid of the route check, 2 where there is nothing.
+  tolls() {
+    const { ny, nx, dy, dx, s, w } = GRID, out = new Uint8Array(ny * nx).fill(2);
+    const put = (j, i, c) => { if (j >= 0 && i >= 0 && j < ny && i < nx) out[j * nx + i] = Math.max(out[j * nx + i], c); };
+    for (const a of this.list) { const c = TOLL[a.k]; if (!c) continue;
+      if (c > 4) for (const r of a.r) for (let i = 1; i < r.length; i++) { const [ax, ay] = r[i - 1], [bx, by] = r[i], n = Math.ceil(Math.max(Math.abs(bx - ax) / dx, Math.abs(by - ay) / dy) * 4) + 1; for (let q = 0; q <= n; q++) put(Math.floor((ay + ((by - ay) * q) / n - s) / dy), Math.floor((ax + ((bx - ax) * q) / n - w) / dx), c); }
+      for (let j = Math.max(0, Math.floor((a.y0 - s) / dy)); j < ny && s + j * dy <= a.y1; j++) {
+        const y = s + (j + 0.5) * dy, xs = []; for (const r of a.r) for (let i = 1; i < r.length; i++) { const [ax, ay] = r[i - 1], [bx, by] = r[i]; if (ay > y !== by > y) xs.push(((bx - ax) * (y - ay)) / (by - ay) + ax); } xs.sort((p, q) => p - q);
+        for (let n = 0; n + 1 < xs.length; n += 2) for (let i = Math.max(0, Math.ceil((xs[n] - w) / dx - 0.5)); i < nx && w + (i + 0.5) * dx < xs[n + 1]; i++) put(j, i, c);
+    } }
+    return out;
+  }
+}
+// Which way the ships go in a lane, at the part of it nearest to p.
+export function flow(area, p) {
+  if (!area.d) return null; const k = Math.cos((p.lat * Math.PI) / 180); let best = Infinity, out = null;
+  for (let i = 1; i < area.d.length; i++) { const [ax, ay] = area.d[i - 1], [bx, by] = area.d[i], x = (bx - ax) * k, y = by - ay, f = Math.min(1, Math.max(0, ((p.lon - ax) * k * x + (p.lat - ay) * y) / (x * x + y * y))), d = Math.hypot((p.lon - ax) * k - f * x, p.lat - ay - f * y); if (d < best) { best = d; out = course({ lat: ay, lon: ax }, { lat: by, lon: bx }); } }
+  return out;
+}
+// Where the ships of a lane come from for a boat on this heading.
+export function side(head, ships) { const a = (ships + 180 - head + 720) % 360; return a < 30 || a > 330 ? "from ahead" : a > 150 && a < 210 ? "from behind" : a < 180 ? "from the right" : "from the left"; }
+// What the way leads through, in order: [{ a, from, to, side }], from and to in miles after the start. The zone between two lanes only counts at an end, a mere corner only where asking is needed.
+export function passes(way, areas) {
+  const nm = long(way), n = Math.max(1, Math.ceil(nm / 0.05)), out = [];
+  for (let k = 0; k <= n; k++) { const d = (nm * k) / n, p = along(way, d); for (const a of areas.at(p.lat, p.lon)) { const o = out.findLast((x) => x.a === a); if (o && d - o.to < 0.5) o.to = d; else out.push({ a, from: d, to: d }); } }
+  return out.filter((o) => ASK[o.a.k] || o.from === 0 || o.to === nm || (o.a.k !== "zone" && o.to - o.from > 0.3)).map((o) => { const p = along(way, (o.from + o.to) / 2), f = flow(o.a, p); return { ...o, side: f == null ? null : side(p.head, f) }; });
+}
+const ASK = { closed: "permission needed", limited: "ask first", rig: "very close" }; // what makes a trip at least "caution"
+export const asks = (k) => ASK[k];
+const reasons = (areas) => Object.keys(ASK).map((k) => [k, [...new Set(areas.filter((a) => a.k === k).map((a) => a.n))]]).filter(([, n]) => n.length).map(([k, n]) => `${ASK[k]}: ${n.join(", ")}`);
+// A rating at a spot inside these areas: good weather alone doesn't make it a good place to go.
+export function there(rating, areas) { const w = reasons(areas); return w.length ? { level: rating.level === 1 ? 2 : rating.level, why: rating.level === 1 ? w : [...w, ...rating.why] } : rating; }
+
+// ---- compass ----
+// A phone's angles (deviceorientation) as a matrix from the phone to east, north and up. Android gives the matrix itself.
+export function turned(alpha, beta, gamma) {
+  const r = Math.PI / 180, a = Math.sin(alpha * r), A = Math.cos(alpha * r), b = Math.sin(beta * r), B = Math.cos(beta * r), g = Math.sin(gamma * r), G = Math.cos(gamma * r);
+  return [A * G - a * b * g, -B * a, G * a * b + A * g, G * a + A * b * g, A * B, a * g - A * G * b, -B * g, b, B * G];
+}
+// Where the phone points, 0 to 360 from the matrix' north. Works flat (upper edge) and upright (back), also between. turn: how far the screen is turned.
+export function facing(m, turn = 0) {
+  const u = Math.sin((turn * Math.PI) / 180), v = Math.cos((turn * Math.PI) / 180), x = m[0] * u + m[1] * v - m[2], y = m[3] * u + m[4] * v - m[5];
+  return Math.hypot(x, y) < 0.2 ? null : ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+}
+// How far magnetic north lies east of true north. Fitted to the World Magnetic Model for 2027 round Southern California.
+export const declination = (lat, lon) => 11.37 + 0.192 * (Math.min(45, Math.max(25, lat)) - 33.5) - 0.204 * (Math.min(-108, Math.max(-130, lon)) + 119);
+// A part of the way from one direction to another, the short way round.
+export const swing = (from, to, part) => (from + ((((to - from) % 360) + 540) % 360 - 180) * part + 360) % 360;
+
 // ---- route check ---- same rules and numbers as in the app's Core.kt
-// A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400. So there is always a way,
+// A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400, shipping lanes and restricted areas what TOLL says. So there is always a way,
 // also out of a harbour that is narrower than the grid; what's left of it on land is reported by voyage().
 export const GRID = { s: 32.3, w: -121.02, ny: 488, nx: 674, dy: 0.005, dx: 0.006 }, SHALLOW = 10, NEAR = 1, HARD = 400;
 const SPOTS = [[0.5, 0.5], [0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]; // where a square is looked at
 export class Way {
-  constructor(land, depth, features = []) {
-    this.land = land; this.depth = depth; this.c = new Uint8Array(GRID.ny * GRID.nx);
+  constructor(land, depth, features = [], areas = null) {
+    this.land = land; this.depth = depth; this.c = new Uint8Array(GRID.ny * GRID.nx); this.toll = areas?.tolls();
     // Rocks and islets can lie between the points looked at.
     for (const f of features) for (const g of f.geometry.coordinates) { let w = 999, e = -999, s = 99, n = -99; for (const [x, y] of g) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
       if (e - w < 0.01 && n - s < 0.01) { const j = Math.floor(((s + n) / 2 - GRID.s) / GRID.dy), i = Math.floor(((w + e) / 2 - GRID.w) / GRID.dx); if (j >= 0 && i >= 0 && j < GRID.ny && i < GRID.nx) this.c[j * GRID.nx + i] |= 2; } }
@@ -201,7 +258,7 @@ export class Way {
     if (j < 0 || i < 0 || j >= GRID.ny || i >= GRID.nx) return HARD;
     const k = j * GRID.nx + i;
     if (!(this.c[k] & 12)) { let near = false; for (let y = -2; y <= 2 && !near; y++) for (let x = -2; x <= 2; x++) if (this.blocked(j + y, i + x)) { near = true; break; } this.c[k] |= near ? 8 : 4; }
-    return this.blocked(j, i) ? HARD : this.c[k] & 8 ? 2 : 1;
+    return this.blocked(j, i) ? HARD : (this.c[k] & 8 ? 2 : 1) * (this.toll ? this.toll[k] / 2 : 1);
   }
   // Miles times cost along the straight line; stops counting above `most`.
   straight(a, b, most = Infinity) {
@@ -220,7 +277,8 @@ export class Way {
       const j = Math.floor(k / nx), i = k % nx, c = this.cost(j, i);
       for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
         const jj = j + y, ii = i + x, m = jj * nx + ii; if ((!x && !y) || jj < 0 || ii < 0 || jj >= ny || ii >= nx || shut[m]) continue;
-        const d = g[k] + Math.hypot(y * h, x * v) * (x && y && (this.blocked(jj, i) || this.blocked(j, ii)) ? HARD : (c + this.cost(jj, ii)) / 2); if (d < g[m]) { g[m] = d; back[m] = k; q.push(d + left(jj, ii), m); }
+        // Between two squares by the corner: what's costly on either side counts in full.
+        const e = x && y ? Math.max(this.cost(jj, i), this.cost(j, ii)) : 0, d = g[k] + Math.hypot(y * h, x * v) * Math.max(e >= TOLL.limited / 2 ? e : 0, (c + this.cost(jj, ii)) / 2); if (d < g[m]) { g[m] = d; back[m] = k; q.push(d + left(jj, ii), m); }
       }
     }
     const p = [b]; for (let k = back[to]; k >= 0 && k !== from; k = back[k]) p.push({ lat: s + (Math.floor(k / nx) + 0.5) * dy, lon: w + ((k % nx) + 0.5) * dx }); p.push(a); p.reverse();
@@ -271,6 +329,7 @@ export function voyage(list, dep, end, at, limits, danger = { land: 0, shallow: 
   const arrive = legs.at(-1).t, worst = legs.reduce((a, b) => (ORDER[b.level] > ORDER[a.level] ? b : a)), night = dark(legs), why = []; let level = worst.level;
   if (arrive > end) { why.push("the forecast ends before you arrive"); if (level !== 3) level = 0; }
   if (danger.land > 0.25) { why.push(`the way crosses land for ${pair(both.far(danger.land))}`); level = 3; }
+  const ask = reasons((danger.passes ?? []).map((p) => p.a)); if (ask.length) { why.push(...ask); if (level === 1) level = 2; }
   if (worst.level !== 1 && !(arrive > end && worst.level === 0)) { const same = legs.filter((l) => l.level === worst.level), a = timeText(same[0].t), b = timeText(same.at(-1).t); why.push(`${a === b ? "at " + a : `between ${a} and ${b}`}: ${worst.why.join(", ")}`); }
   if (danger.shallow != null) { why.push(`shallow water on the way, about ${pair(both.depth(danger.shallow))}`); if (level === 1) level = 2; }
   if (night) { why.push(night); if (level === 1) level = 2; }

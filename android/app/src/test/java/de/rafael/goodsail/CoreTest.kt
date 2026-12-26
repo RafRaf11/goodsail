@@ -43,12 +43,13 @@ class CoreTest {
     @Test fun roads() { val s = shapes(java.io.File("src/main/assets/roads.bin").readBytes()); assertTrue(s.size > 10000); assertTrue(s.all { it.kind in listOf(0, 1, 2, 3, 4, 6) && it.x0 > mx(-180.0) && it.x1 < mx(-34.0) && it.y0 > my(77.0) && it.y1 < my(-26.0) }) }
 
     // ---- route check ----
-    private fun sea(): Triple<(Double, Double) -> Boolean, (Double, Double) -> Int?, Way> {
+    private fun sea(areas: List<Area> = emptyList()): Triple<(Double, Double) -> Boolean, (Double, Double) -> Int?, Way> {
         fun ring(a: org.json.JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
         val dir = listOf("src/main/assets", "app/src/main/assets", "../server/static", "../../server/static").map { java.io.File(it) }.first { java.io.File(it, "depth.bin").exists() }
         val f = org.json.JSONObject(java.io.File(dir, "map.json").readText()).getJSONObject("land").getJSONArray("features"); val rings = List(f.length()) { f.getJSONObject(it).getJSONObject("geometry").getJSONArray("coordinates") }.flatMap { a -> List(a.length()) { ring(a.getJSONArray(it)) } }
-        val index = LandIndex(rings); val depth = Depth(java.io.File(dir, "depth.bin").readBytes()); val land = { a: Double, o: Double -> index.has(o, a) }; return Triple(land, depth::feet, Way(land, depth::feet, rings))
+        val index = LandIndex(rings); val depth = Depth(java.io.File(dir, "depth.bin").readBytes()); val land = { a: Double, o: Double -> index.has(o, a) }; return Triple(land, depth::feet, Way(land, depth::feet, rings, areas))
     }
+    private val zones by lazy { val dir = listOf("src/main/assets", "app/src/main/assets").map { java.io.File(it) }.first { java.io.File(it, "areas.json").exists() }; areas(java.io.File(dir, "areas.json").readText()) }
     private val Spot.p get() = Point(lat, lon)
     @Test fun wayRoundLand() {
         val (land, depth, w) = sea(); fun at(n: String) = PLACES.first { it.name == n }.p
@@ -73,4 +74,38 @@ class CoreTest {
         assertEquals(CARE to listOf("in the dark from 17:00"), go(time("2026-12-26T23:00:00Z")).let { it.level to it.rating.why }); assertEquals(listOf("in the dark until 07:00"), go(time("2026-12-26T14:00:00Z")).rating.why); assertEquals(listOf("in the dark all the way"), go(time("2026-12-26T06:00:00Z")).rating.why)
     }
     @Test fun bestDeparture() { val s = listOf(3 to true, 1 to false, 2 to true, 1 to true, 1 to true, 0 to true).mapIndexed { i, (l, d) -> Slot(i.toLong(), h(), l, d) }; assertEquals(3, best(s, 0).t); assertEquals(4, best(s, 5).t); assertEquals(2, best(listOf(s[0], s[2], s[5]), 5).t); assertEquals(5, best(listOf(s[0], s[5]), 0).t) }
+
+    // ---- shipping lanes, restricted areas, compass ----
+    @Test fun restrictedAreasAreLeftAlone() {
+        val (land, depth, way) = sea(); val w = sea(zones).third; val ends = mapOf("San Miguel Island" to "limited", "San Clemente Island" to "closed", "San Nicolas Island" to "limited")
+        fun at(a: Double, o: Double) = zones.filter { it.has(a, o) }
+        fun p(n: String) = PLACES.first { it.name == n }.p
+        assertEquals(listOf("Southbound shipping lane"), at(33.45, -118.17).map { it.name }); assertEquals(listOf("zone"), at(33.46, -118.13).map { it.kind }); assertEquals(listOf("prec"), at(33.65, -118.2).map { it.kind })
+        assertEquals(listOf("closed"), at(32.95, -118.6).map { it.kind }); assertTrue(at(32.9, -118.47).isEmpty()); assertTrue(at(33.9, -118.6).isEmpty())
+        val t0 = System.nanoTime(); var sum = 0L
+        for (a in PLACES) for (b in PLACES) if (a != b) { val t = System.nanoTime(); val x = w.find(a.p, b.p); sum += System.nanoTime() - t; val h = hazards(x, land, depth, zones); val n = "${a.name} to ${b.name}"; assertEquals(n, 0.0, h.land, 0.0); assertNull(n, h.shallow); assertTrue(n, long(x) < long(way.find(a.p, b.p)) * 1.15)
+            assertEquals(n, listOfNotNull(ends[a.name], ends[b.name]).sorted(), h.passes.map { it.a.kind }.filter { it in ASK }.sorted()) }
+        println("ways round areas: ${sum / 380_000} µs each, ${(System.nanoTime() - t0) / 1_000_000} ms in all")
+        assertEquals(listOf("North-westbound shipping lane" to "from the left", "South-eastbound shipping lane" to "from the right"), passes(w.find(p("Marina del Rey"), p("Avalon")), zones).map { it.a.name to it.side })
+        assertEquals(listOf("South-eastbound shipping lane" to "from the left", "North-westbound shipping lane" to "from the right"), passes(w.find(p("Avalon"), p("Marina del Rey")), zones).map { it.a.name to it.side })
+        val lane = zones.first { it.name == "North-westbound shipping lane" }; assertEquals(270.0, lane.flowAt(Point(33.64, -118.31))!!, 1.0); assertEquals(300.0, lane.flowAt(Point(33.9, -118.9))!!, 1.5); assertEquals(285.0, lane.flowAt(Point(34.3, -120.3))!!, 1.5)
+        assertEquals(listOf("from the right", "from the left", "from ahead", "from behind"), listOf(side(0.0, 270.0), side(0.0, 90.0), side(90.0, 270.0), side(90.0, 90.0)))
+    }
+    @Test fun restrictedAreaMeansCaution() {
+        fun a(k: String, n: String) = zones.first().let { Area(k, n, "", "", it.rings, emptyList(), null) }
+        val s = stops(line, 10.0); val t = time("2026-12-26T18:00:00Z")
+        fun go(vararg k: String) = voyage(s, t, t + 1_000_000_000, { _, _ -> h() to emptyList() }, Limits(), Danger(passes = k.mapIndexed { i, x -> Pass(a(x, "Area $i"), 0.0, 1.0) }))
+        assertEquals(GOOD, go("lane", "prec", "note", "wide").level); go("closed", "limited", "limited").let { assertEquals(CARE, it.level); assertEquals(listOf("permission needed: Area 0", "ask first: Area 1, Area 2"), it.rating.why) }
+        fun at(l: Int, k: String) = Rating(l, listOf("w")).there(listOf(a(k, "X"))).let { it.level to it.why }
+        assertEquals(GOOD to listOf("w"), at(GOOD, "lane")); assertEquals(CARE to listOf("permission needed: X"), at(GOOD, "closed")); assertEquals(BAD to listOf("ask first: X", "w"), at(BAD, "limited"))
+    }
+    @Test fun compass() {
+        // The same angles as on the website: alpha, beta, gamma to a matrix from the phone to east, north and up.
+        fun m(al: Double, be: Double, ga: Double): FloatArray { val a = Math.sin(al * DEG); val c = Math.cos(al * DEG); val b = Math.sin(be * DEG); val d = Math.cos(be * DEG); val g = Math.sin(ga * DEG); val e = Math.cos(ga * DEG)
+            return doubleArrayOf(c * e - a * b * g, -d * a, e * a * b + c * g, e * a + c * b * g, c * d, a * g - c * e * b, -d * g, b, d * e).map { it.toFloat() }.toFloatArray() }
+        fun f(a: Double, b: Double, turn: Int = 0) = facing(m(a, b, 0.0), turn)!!
+        fun like(a: Double, b: Double) = assertEquals(0.0, (b - a + 540) % 360 - 180, 1e-3)
+        like(0.0, f(0.0, 0.0)); like(270.0, f(90.0, 0.0)); like(90.0, f(270.0, 45.0)); like(160.0, f(200.0, 90.0)); like(330.0, f(30.0, 60.0)); like(90.0, f(0.0, 0.0, 90)); like(270.0, f(0.0, 0.0, 270))
+        like(0.0, swing(350.0, 10.0, .5)); like(5.0, swing(10.0, 350.0, .25)); like(180.0, swing(90.0, 180.0, 1.0))
+    }
 }

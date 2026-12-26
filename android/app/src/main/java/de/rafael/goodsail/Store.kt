@@ -25,7 +25,7 @@ object Prefs {
 private const val FAR_GAP = 8e-6   // about one dot of the screen at zoom 7.5
 /** What's in the app itself: coast, warning zones, depths. */
 class Geo(c: Context) {
-    val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>
+    val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>; val areas: List<Area>
     private val ground: LandIndex; private val zoneOf = HashMap<Long, List<String>>()
     init {
         fun ring(a: JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
@@ -40,11 +40,14 @@ class Geo(c: Context) {
         coastFar = coast.mapNotNull { it.thin(FAR_GAP) }; roadsFar = roads.filter { it.kind != 2 && it.kind != 3 }.mapNotNull { it.thin(FAR_GAP) }
         val own = PLACES.map { it.name }; val a = JSONArray(c.assets.open("names.json").use { it.readBytes() }.decodeToString())
         names = List(a.length()) { i -> a.getJSONArray(i).let { Name(it.getString(0), mx(it.getDouble(2)), my(it.getDouble(1)), it.getInt(3)) } }.filter { it.name !in own }
+        areas = areas(c.assets.open("areas.json").use { it.readBytes() }.decodeToString())
         depth = Depth(c.assets.open("depth.bin").use { it.readBytes() })
     }
     private fun key(lat: Double, lon: Double) = Math.round(lat * 1e5) * 100_000_000L + Math.round(lon * 1e5)
     fun onLand(lat: Double, lon: Double) = ground.has(lon, lat)
-    val way by lazy { Way(::onLand, depth::feet, land) }
+    val way by lazy { Way(::onLand, depth::feet, land, areas) }
+    private val within = HashMap<Long, List<Area>>()
+    @Synchronized fun areasAt(s: Spot) = within.getOrPut(key(s.lat, s.lon)) { areas.filter { it.has(s.lat, s.lon) } }
     @Synchronized fun zonesAt(s: Spot) = zoneOf.getOrPut(key(s.lat, s.lon)) { zones.filter { it.has(s.lon, s.lat) }.map { it.id } }
 }
 
@@ -105,13 +108,13 @@ object Store {
     fun update(c: Context) { val a = c.applicationContext; if (!busy) { busy = true; tell(); work.execute { refresh(a) } } }
 
     fun warningsAt(c: Context, s: Spot, t: Long? = null): List<Warning> { val z = geo(c).zonesAt(s); return warnings.orEmpty().filter { w -> w.zones.any { it in z } && (t == null || w.activeAt(t)) } }
-    fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l) } ?: Rating(NONE, listOf("no forecast"))
+    fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l).there(geo(c).areasAt(s)) } ?: Rating(NONE, listOf("no forecast"))
     fun first(now: Long = System.currentTimeMillis()): Long { val f = fc ?: return 0; return if (now > f.end) f.start else maxOf(f.start, now / HOUR * HOUR) }
     fun hours(c: Context, s: Spot, l: Limits): List<Slot> { val f = fc ?: return emptyList(); return (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), s.lat, s.lon), rating(c, s, it, l).level, daylight(it, s.lat, s.lon)) } }
     /** Null without a forecast or when both ends are the same. [old] saves looking for the same way again. */
     fun plan(c: Context, a: Spot, b: Spot, speed: Double, l: Limits, old: Plan?): Plan? {
         val f = fc ?: return null; val g = geo(c); if (miles(a.lat, a.lon, b.lat, b.lon) < .3) return null
-        val key = "${a.lat} ${a.lon} ${b.lat} ${b.lon}"; val same = old?.takeIf { it.key == key }; val way = same?.way ?: g.way.find(Point(a.lat, a.lon), Point(b.lat, b.lon)); val danger = same?.danger ?: hazards(way, g::onLand, g.depth::feet)
+        val key = "${a.lat} ${a.lon} ${b.lat} ${b.lon}"; val same = old?.takeIf { it.key == key }; val way = same?.way ?: g.way.find(Point(a.lat, a.lon), Point(b.lat, b.lon)); val danger = same?.danger ?: hazards(way, g::onLand, g.depth::feet, g.areas)
         val list = stops(way, speed); val warn = list.associateWith { s -> val z = g.zones.filter { it.has(s.lon, s.lat) }.map { it.id }; warnings.orEmpty().filter { w -> w.zones.any { it in z } } }
         val trip = { t: Long -> voyage(list, t, f.end, { s, x -> f.at(f.hour(x), s.lat, s.lon) to warn.getValue(s).filter { it.activeAt(x) } }, l, danger) }
         return Plan(key, way, danger, list, (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), a.lat, a.lon), trip(it).level, daylight(it, a.lat, a.lon)) }, trip)

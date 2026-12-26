@@ -48,6 +48,20 @@ class ShotsTest {
         scroll(root)!!.scrollTo(0, 2400); settle(4); shot(m, "$theme-r5legs"); (find(root, "Boat speed in kn") as android.widget.EditText).setText("7"); settle(4); says(); tap("Show more or less"); sea.onLeg(3); settle(6); says(); shot(m, "$theme-r6leg"); tap("Close the route"); says(); a.pause().stop().destroy(); s.stop(0)
     }
     private fun texts(v: View): List<String> = if (v.visibility != View.VISIBLE) emptyList() else if (v is android.widget.TextView) listOf(v.text.toString()) else if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) } else emptyList()
+    private fun lanes(theme: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        val sea = sea(root)!!; val me = Spot("My position", 33.65, -118.2); sea.me = me; sea.needle!!.apply { visibility = View.VISIBLE; rotation = 60f }; Sea.zoom = 9.9; sea.go(me); sea.onTap(me); settle(8); shot(m, "$theme-l1here")
+        find(root, "Show more or less")!!.performClick(); settle(25); scroll(root)!!.scrollTo(0, 400); settle(4); shot(m, "$theme-l2panel"); find(root, "Show more or less")!!.performClick(); settle(25)
+        Sea.zoom = 9.4; sea.go(PLACES[18]); sea.onTap(PLACES[18]); settle(8); shot(m, "$theme-l3clemente"); Sea.zoom = 7.6; sea.go(PLACES[12]); settle(8); shot(m, "$theme-l4all"); sea.base = "photo"; Sea.zoom = 9.4; sea.go(PLACES[5]); settle(60); shot(m, "$theme-l5photo"); sea.base = "simple"
+        sea.lanes = false; sea.invalidate(); settle(4); shot(m, "$theme-l6off"); a.pause().stop().destroy()
+        val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); scroll(q.get().window.decorView)!!.scrollTo(0, 2600); settle(4); shot(q.get(), "$theme-l7settings"); q.pause().stop().destroy(); s.stop(0)
+    }
+    private fun scroll(v: View): android.widget.ScrollView? = if (v is android.widget.ScrollView) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { scroll(v.getChildAt(it)) } else null
+    @Test fun darkLanes() = lanes("dark")
+    @Test fun lightLanes() = lanes("light")
     @Test fun darkRoute() = way("dark")
     @Test fun lightRoute() = way("light")
     @Test @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi") fun wideRoute() = way("wide")
