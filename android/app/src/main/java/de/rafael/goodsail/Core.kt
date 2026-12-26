@@ -17,7 +17,7 @@ const val KMH = 1.852
 const val METRE = 0.3048
 const val DEG = PI / 180
 
-data class Spot(val name: String, val lat: Double, val lon: Double, val buoy: String? = null)
+data class Spot(val name: String, val lat: Double, val lon: Double, val buoy: String? = null, val mark: Sign? = null)
 val PLACES = listOf(
     Spot("Santa Barbara", 34.398, -119.69), Spot("Ventura", 34.243, -119.275), Spot("Channel Islands Harbor", 34.152, -119.235), Spot("Marina del Rey", 33.958, -118.468),
     Spot("King Harbor", 33.838, -118.405), Spot("Los Angeles", 33.698, -118.245), Spot("Long Beach", 33.714, -118.16), Spot("Newport Beach", 33.585, -117.885), Spot("Dana Point", 33.448, -117.7),
@@ -95,6 +95,7 @@ object Both {
     fun slow(kn: Double) = Two("${r(kn, 1)} kn", "${r(kn * KMH, 1)} km/h")
     fun height(ft: Double) = Two("${r(ft, 1)} ft", "${r(ft * METRE, 1)} m")
     fun depth(ft: Double) = Two("${r(ft)} ft", "${r(ft * METRE, if (ft < 65) 1 else 0)} m")
+    fun near(nm: Double) = Two("${(nm * 607.6).roundToInt() * 10} ft", "${(nm * 185.2).roundToInt() * 10} m")
     fun far(nm: Double) = Two("${r(nm, if (nm < 10) 1 else 0)} nm", "${r(nm * KMH, if (nm < 5) 1 else 0)} km")
     fun temp(c: Double) = Two("${r(c * 9 / 5 + 32)} °F", "${r(c)} °C")
 }
@@ -224,13 +225,14 @@ class Point(val lat: Double, val lon: Double)
 fun miles(a: Point, b: Point) = miles(a.lat, a.lon, b.lat, b.lon)
 /** A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400, lanes and restricted areas what TOLL says. So there is always a way,
  *  also out of a harbour that is narrower than the grid; what's left of it on land is reported by [voyage]. */
-class Way(private val land: (Double, Double) -> Boolean, private val depth: (Double, Double) -> Int?, rings: List<Ring> = emptyList(), areas: List<Area> = emptyList()) {
+class Way(private val land: (Double, Double) -> Boolean, private val depth: (Double, Double) -> Int?, rings: List<Ring> = emptyList(), areas: List<Area> = emptyList(), rocks: List<Sign> = emptyList()) {
     private val s = 32.3; private val w = -121.02; private val ny = 488; private val nx = 674; private val dy = .005; private val dx = .006
     private val c = ByteArray(ny * nx); private val looks = arrayOf(.5 to .5, .1 to .1, .1 to .9, .9 to .1, .9 to .9)   // where a square is looked at
     init { for (g in rings) if (g.e - g.w < .01 && g.n - g.s < .01) { val j = floor(((g.s + g.n) / 2 - s) / dy).toInt(); val i = floor(((g.w + g.e) / 2 - w) / dx).toInt(); if (j in 0 until ny && i in 0 until nx) mark(j * nx + i, 2) } }   // rocks can lie between the points looked at
     private val toll = ByteArray(ny * nx) { 2 }
     init {
         fun put(j: Int, i: Int, t: Int) { if (j >= 0 && i >= 0 && j < ny && i < nx) toll[j * nx + i] = max(toll[j * nx + i].toInt(), t).toByte() }
+        for (m in rocks) put(floor((m.lat - s) / dy).toInt(), floor((m.lon - w) / dx).toInt(), 8)   // squares with a rock or wreck cost four times as much
         for (a in areas) { val t = TOLL[a.kind] ?: continue
             if (t > 4) for (r in a.rings) for (i in 1 until r.x.size) { val n = ceil(max(abs(r.x[i] - r.x[i - 1]) / dx, abs(r.y[i] - r.y[i - 1]) / dy) * 4).toInt() + 1; for (q in 0..n) put(floor((r.y[i - 1] + (r.y[i] - r.y[i - 1]) * q / n - s) / dy).toInt(), floor((r.x[i - 1] + (r.x[i] - r.x[i - 1]) * q / n - w) / dx).toInt(), t) }
             var j = max(0, floor((a.s - s) / dy).toInt()); while (j < ny && s + j * dy <= a.n) {
@@ -292,12 +294,12 @@ fun along(way: List<Point>, nm: Double, h: Double = 0.0): Stop {
 }
 /** One stop for each hour under way and one for the arrival. */
 fun stops(way: List<Point>, speed: Double): List<Stop> { val nm = long(way); val h = nm / speed; val out = ArrayList<Stop>(); var k = 0; while (k < h - .1) { out += along(way, k * speed, k.toDouble()); k++ }; out += along(way, nm, h); return out }
-class Danger(val land: Double = 0.0, val shallow: Int? = null, val passes: List<Pass> = emptyList())
+class Danger(val land: Double = 0.0, val shallow: Int? = null, val passes: List<Pass> = emptyList(), val rocks: List<Rock> = emptyList())
 /** Land and shallow water more than a mile away from both ends. The harbours themselves are left to the chart. */
-fun hazards(way: List<Point>, land: (Double, Double) -> Boolean, depth: (Double, Double) -> Int?, areas: List<Area> = emptyList()): Danger {
+fun hazards(way: List<Point>, land: (Double, Double) -> Boolean, depth: (Double, Double) -> Int?, areas: List<Area> = emptyList(), rocks: List<Sign> = emptyList()): Danger {
     val nm = long(way); var on = 0.0; var least: Int? = null; var d = NEAR
     while (d <= nm - NEAR) { val p = along(way, d); if (land(p.lat, p.lon)) on += .1 else { val ft = depth(p.lat, p.lon); if (ft != null && ft < SHALLOW && (least == null || ft < least)) least = max(0, ft) }; d += .1 }
-    return Danger(on, least, passes(way, areas))
+    return Danger(on, least, passes(way, areas), dangers(way, rocks))
 }
 /** How the wind comes in: 0 from ahead, 180 from behind. */
 fun windAngle(head: Double, wdir: Double?) = wdir?.let { abs((it - head + 540) % 360 - 180) }
@@ -356,9 +358,10 @@ fun crosses(a: Point, b: Point, land: (Double, Double) -> Boolean): Boolean { va
 /** From one direction to another: -180 to 180, positive is to the right. */
 fun bend(from: Double, to: Double) = ((to - from) % 360 + 540) % 360 - 180
 /** What to know now, the most urgent first. [kn] and [cog]: speed and course made good, null when unknown. */
-fun advice(g: Guide, kn: Double?, cog: Double?, passes: List<Pass> = emptyList()): List<String> {
+fun advice(g: Guide, kn: Double?, cog: Double?, passes: List<Pass> = emptyList(), rock: Pair<Sign, Double>? = null): List<String> {
     if (g.arrived) return listOf("you have arrived"); val out = ArrayList<String>(); val t = if (cog == null || kn == null || kn < 1) 0.0 else bend(cog, g.steer)
     fun way(d: Double) = if (d < 0) "left" else "right"
+    rock?.let { (m, nm) -> out += "careful, ${m.text.split(':', '.')[0].lowercase()} ${Both.near(nm)} ${if (nm < .03) "away" else "ahead"}" }
     if (abs(t) > 10) out += "turn ${(abs(t) / 5).roundToInt() * 5}° to the ${way(t)}"
     if (g.off > BY) out += "${Both.far(g.off)} ${if (g.right) "right" else "left"} of the route"
     passes.firstOrNull { it.a.kind != "zone" && it.to > g.nm && it.from - g.nm < 1 }?.let { l -> out += "${if (l.from - g.nm < .05) "now in" else "in ${Both.far(l.from - g.nm)}"}: ${l.a.name}${l.side?.let { ", ships come $it" } ?: ""}" }

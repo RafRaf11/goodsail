@@ -26,6 +26,12 @@ private const val FAR_GAP = 8e-6   // about one dot of the screen at zoom 7.5
 /** What's in the app itself: coast, warning zones, depths. */
 class Geo(c: Context) {
     val land: List<Ring>; val zones: List<Zone>; val depth: Depth; val coast: List<Shape>; val roads: List<Shape>; val coastFar: List<Shape>; val roadsFar: List<Shape>; val names: List<Name>; val areas: List<Area>
+    /** The sea chart takes a moment to read, so the map doesn't wait for it. */
+    private val reading = java.util.concurrent.FutureTask { Chart(c.assets.open("marks.json").use { it.readBytes() }.decodeToString(), c.assets.open("soundings.bin").use { it.readBytes() }).also { waiting?.invoke() } }
+    @Volatile var waiting: (() -> Unit)? = null
+    val chart: Chart get() = reading.get(); val chartNow: Chart? get() = if (reading.isDone) reading.get() else null
+    val lines: List<Shape> = shapes(c.assets.open("lines.bin").use { it.readBytes() }); val linesFar = lines.filter { it.kind >= 14 }.mapNotNull { it.thin(3e-6) }
+    init { Thread(reading).start() }
     private val ground: LandIndex; private val zoneOf = HashMap<Long, List<String>>()
     init {
         fun ring(a: JSONArray) = Ring(DoubleArray(a.length()) { a.getJSONArray(it).getDouble(0) }, DoubleArray(a.length()) { a.getJSONArray(it).getDouble(1) })
@@ -45,7 +51,7 @@ class Geo(c: Context) {
     }
     private fun key(lat: Double, lon: Double) = Math.round(lat * 1e5) * 100_000_000L + Math.round(lon * 1e5)
     fun onLand(lat: Double, lon: Double) = ground.has(lon, lat)
-    val way by lazy { Way(::onLand, depth::feet, land, areas) }
+    val way by lazy { Way(::onLand, depth::feet, land, areas, chart.dangers) }
     private val within = HashMap<Long, List<Area>>()
     @Synchronized fun areasAt(s: Spot) = within.getOrPut(key(s.lat, s.lon)) { areas.filter { it.has(s.lat, s.lon) } }
     @Synchronized fun zonesAt(s: Spot) = zoneOf.getOrPut(key(s.lat, s.lon)) { zones.filter { it.has(s.lon, s.lat) }.map { it.id } }
@@ -117,7 +123,7 @@ object Store {
     /** Null without a forecast or when both ends are the same. [old] saves looking for the same way again. */
     fun plan(c: Context, a: Spot, b: Spot, speed: Double, l: Limits, old: Plan?): Plan? {
         val f = fc ?: return null; val g = geo(c); if (miles(a.lat, a.lon, b.lat, b.lon) < .3) return null
-        val key = "${a.lat} ${a.lon} ${b.lat} ${b.lon}"; val same = old?.takeIf { it.key == key }; val way = same?.way ?: g.way.find(Point(a.lat, a.lon), Point(b.lat, b.lon)); val danger = same?.danger ?: hazards(way, g::onLand, g.depth::feet, g.areas)
+        val key = "${a.lat} ${a.lon} ${b.lat} ${b.lon}"; val same = old?.takeIf { it.key == key }; val way = same?.way ?: g.way.find(Point(a.lat, a.lon), Point(b.lat, b.lon)); val danger = same?.danger ?: hazards(way, g::onLand, g.depth::feet, g.areas, g.chart.dangers)
         val list = stops(way, speed); val warn = list.associateWith { s -> val z = g.zones.filter { it.has(s.lon, s.lat) }.map { it.id }; warnings.orEmpty().filter { w -> w.zones.any { it in z } } }
         val trip = { t: Long -> voyage(list, t, f.end, { s, x -> f.at(f.hour(x), s.lat, s.lon) to warn.getValue(s).filter { it.activeAt(x) } }, l, danger) }
         return Plan(key, way, danger, list, (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), a.lat, a.lon), trip(it).level, daylight(it, a.lat, a.lon)) }, trip)

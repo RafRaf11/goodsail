@@ -59,6 +59,17 @@ class ShotsTest {
         sea.lanes = false; sea.invalidate(); settle(4); shot(m, "$theme-l6off"); a.pause().stop().destroy()
         val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); scroll(q.get().window.decorView)!!.scrollTo(0, 2600); settle(4); shot(q.get(), "$theme-l7settings"); q.pause().stop().destroy(); s.stop(0)
     }
+    private fun chart(theme: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        val sea = sea(root)!!; shot(m, "$theme-c0"); for ((n, z, p) in listOf(Triple("c1", 9.5, PLACES[7]), Triple("c2", 11.0, PLACES[7]), Triple("c3", 13.4, PLACES[7]), Triple("c4", 14.5, PLACES[7]), Triple("c5", 12.8, PLACES[6]))) { Sea.zoom = z; sea.go(p); settle(5); shot(m, "$theme-$n") }
+        val b = Store.geo(c).chart.signs.first { it.name.startsWith("Newport Harbor") && it.icon == "safe" }; Sea.zoom = 14.0; sea.go(Spot("", b.lat, b.lon)); sea.onTap(Spot(b.title, b.lat, b.lon, null, b)); settle(5); shot(m, "$theme-c6tap"); find(root, "Show more or less")?.performClick(); settle(20); shot(m, "$theme-c7panel"); a.pause().stop().destroy()
+        val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); scroll(q.get().window.decorView)!!.scrollTo(0, 3000); settle(4); shot(q.get(), "$theme-c8settings"); q.pause().stop().destroy(); s.stop(0)
+    }
+    @Test fun lightChart() = chart("light")
+    @Test fun darkChart() = chart("dark")
     private fun scroll(v: View): android.widget.ScrollView? = if (v is android.widget.ScrollView) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { scroll(v.getChildAt(it)) } else null
     /** A simulated trip: along the route with a detour, then off it, a new route, and the end from the notification. */
     private fun sail(theme: String) {

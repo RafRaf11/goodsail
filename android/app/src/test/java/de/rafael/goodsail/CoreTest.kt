@@ -135,4 +135,15 @@ class CoreTest {
         assertTrue(moved(null, p(0.0))); assertTrue(!moved(a, p(10.0))); assertTrue(moved(a, p(30.0))); assertTrue(!moved(a, p(30.0), 40.0)); assertTrue(!moved(a, p(900.0), 80.0))
         assertTrue(joined(a, Mark(33.1, -119.0, 1500))); assertTrue(!joined(a, Mark(33.1, -119.0, 9000))); assertTrue(joined(a, Mark(33.001, -119.0, 9000)))
     }
+    @Test fun rocksOnTheWay() {
+        fun rock(lat: Double, lon: Double) = Sign(9.0, lat, lon, "rock", "", "", listOf("Rock: dry at low tide.", ""), true)
+        val list = listOf(rock(33.05, -118.001), rock(33.051, -118.0005), rock(33.1, -117.9), rock(33.15, -117.9985)); val r = dangers(listOf(Point(33.0, -118.0), Point(33.2, -118.0)), list)
+        assertEquals(2, r.size); assertSame(list[1], r[0].sign); assertFalse(r[0].right); assertTrue(r[1].right); assertEquals(9.0, r[1].nm, .02); assertEquals(.0755, r[1].off, .002)
+        val p = Point(33.046, -118.001); assertSame(list[0], ahead(p, 0.0, list)!!.first); assertNull(ahead(p, 180.0, list)); assertNull(ahead(p, null, list))
+    }
+    @Test fun theChartIsWhole() {
+        val f = java.io.File("src/main/assets"); val c = Chart(java.io.File(f, "marks.json").readText(), java.io.File(f, "soundings.bin").readBytes())
+        assertTrue(c.signs.size > 8000 && c.n > 40000 && c.dangers.size > 2000); assertTrue(c.signs.all { it.icon in c.icons }); assertTrue(c.signs.zipWithNext().all { (a, b) -> a.zoom <= b.zoom })
+        val m = c.signs.first { it.icon == "safe" && it.name.startsWith("Newport Harbor") }; assertTrue(m.lit && "Mo(A)W 8s" in m.label); assertEquals(33.59, m.lat, .02)
+    }
 }

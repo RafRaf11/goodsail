@@ -73,6 +73,7 @@ export const both = {
   slow: (kn) => [`${r(kn, 1)} kn`, `${r(kn * KMH, 1)} km/h`],
   height: (ft) => [`${r(ft, 1)} ft`, `${r(ft * M, 1)} m`],
   depth: (ft) => [`${r(ft)} ft`, `${r(ft * M, ft < 65 ? 1 : 0)} m`],
+  near: (nm) => [`${Math.round(nm * 607.6) * 10} ft`, `${Math.round(nm * 185.2) * 10} m`],
   far: (nm) => [`${r(nm, nm < 10 ? 1 : 0)} nm`, `${r(nm * KMH, nm < 5 ? 1 : 0)} km`],
   temp: (c) => [`${r(c * 9 / 5 + 32)} °F`, `${r(c)} °C`],
 };
@@ -239,11 +240,12 @@ export const swing = (from, to, part) => (from + ((((to - from) % 360) + 540) % 
 // ---- route check ---- same rules and numbers as in the app's Core.kt
 // A way round land and shallow water on a grid of about 500 m: water costs 1, close to a coast 2, land or less than 10 ft 400, shipping lanes and restricted areas what TOLL says. So there is always a way,
 // also out of a harbour that is narrower than the grid; what's left of it on land is reported by voyage().
-export const GRID = { s: 32.3, w: -121.02, ny: 488, nx: 674, dy: 0.005, dx: 0.006 }, SHALLOW = 10, NEAR = 1, HARD = 400;
+export const GRID = { s: 32.3, w: -121.02, ny: 488, nx: 674, dy: 0.005, dx: 0.006 }, SHALLOW = 10, NEAR = 1, HARD = 400, ROCKY = 8;
 const SPOTS = [[0.5, 0.5], [0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]; // where a square is looked at
 export class Way {
-  constructor(land, depth, features = [], areas = null) {
-    this.land = land; this.depth = depth; this.c = new Uint8Array(GRID.ny * GRID.nx); this.toll = areas?.tolls();
+  constructor(land, depth, features = [], areas = null, rocks = []) {
+    this.land = land; this.depth = depth; this.c = new Uint8Array(GRID.ny * GRID.nx); this.toll = areas?.tolls() ?? new Uint8Array(GRID.ny * GRID.nx).fill(2);
+    for (const m of rocks) { const j = Math.floor((m.lat - GRID.s) / GRID.dy), i = Math.floor((m.lon - GRID.w) / GRID.dx), k = j * GRID.nx + i; if (j >= 0 && i >= 0 && j < GRID.ny && i < GRID.nx) this.toll[k] = Math.max(this.toll[k], ROCKY); } // squares with a rock or wreck cost four times as much
     // Rocks and islets can lie between the points looked at.
     for (const f of features) for (const g of f.geometry.coordinates) { let w = 999, e = -999, s = 99, n = -99; for (const [x, y] of g) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
       if (e - w < 0.01 && n - s < 0.01) { const j = Math.floor(((s + n) / 2 - GRID.s) / GRID.dy), i = Math.floor(((w + e) / 2 - GRID.w) / GRID.dx); if (j >= 0 && i >= 0 && j < GRID.ny && i < GRID.nx) this.c[j * GRID.nx + i] |= 2; } }
@@ -258,7 +260,7 @@ export class Way {
     if (j < 0 || i < 0 || j >= GRID.ny || i >= GRID.nx) return HARD;
     const k = j * GRID.nx + i;
     if (!(this.c[k] & 12)) { let near = false; for (let y = -2; y <= 2 && !near; y++) for (let x = -2; x <= 2; x++) if (this.blocked(j + y, i + x)) { near = true; break; } this.c[k] |= near ? 8 : 4; }
-    return this.blocked(j, i) ? HARD : (this.c[k] & 8 ? 2 : 1) * (this.toll ? this.toll[k] / 2 : 1);
+    return this.blocked(j, i) ? HARD : (this.c[k] & 8 ? 2 : 1) * this.toll[k] / 2;
   }
   // Miles times cost along the straight line; stops counting above `most`.
   straight(a, b, most = Infinity) {
@@ -360,8 +362,8 @@ export function crosses(a, b, land) { const nm = miles(a, b); for (let d = 0.1; 
 // From one direction to another: -180 to 180, positive is to the right.
 export const bend = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;
 // What to know now, the most urgent first. kn and cog: speed and course made good, null when unknown.
-export function advice(g, kn, cog, passes = []) {
-  if (g.arrived) return ["you have arrived"]; const out = [], t = cog == null || kn == null || kn < 1 ? 0 : bend(cog, g.steer), way = (d) => (d < 0 ? "left" : "right"), far = (nm) => pair(both.far(nm)), deg = (d) => `${Math.round(d) % 360}°`;
+export function advice(g, kn, cog, passes = [], rock = null) {
+  if (g.arrived) return ["you have arrived"]; const out = rock ? [`careful, ${rock.m.text[0].split(/[:.]/)[0].toLowerCase()} ${pair(both.near(rock.nm))} ${rock.nm < 0.03 ? "away" : "ahead"}`] : [], t = cog == null || kn == null || kn < 1 ? 0 : bend(cog, g.steer), way = (d) => (d < 0 ? "left" : "right"), far = (nm) => pair(both.far(nm)), deg = (d) => `${Math.round(d) % 360}°`;
   if (Math.abs(t) > 10) out.push(`turn ${Math.round(Math.abs(t) / 5) * 5}° to the ${way(t)}`);
   if (g.off > BY) out.push(`${far(g.off)} ${g.right ? "right" : "left"} of the route`);
   const l = passes.find((x) => x.a.k !== "zone" && x.to > g.nm && x.from - g.nm < 1); if (l) out.push(`${l.from - g.nm < 0.05 ? "now in" : `in ${far(l.from - g.nm)}`}: ${l.a.n}${l.side ? `, ships come ${l.side}` : ""}`);
@@ -382,4 +384,42 @@ export function shapes(buf) {
     features.push({ type: "Feature", properties: { k }, geometry: k === 4 ? { type: "Polygon", coordinates: [c] } : { type: "LineString", coordinates: c } });
   }
   return { type: "FeatureCollection", features };
+}
+
+// ---- what the sea chart shows: buoys, lights, rocks, wrecks, soundings ---- (tools/build_chart.py)
+export class Chart {
+  constructor(j, buf) {
+    this.made = j.made; this.contours = j.contours; this.icons = j.icons;
+    this.marks = j.marks.map(([z, lon, lat, icon, name, label, t, hit]) => ({ z, lon, lat, icon: icon.replace("*", ""), lit: icon.endsWith("*"), name, label, text: j.texts[t], hit: hit === 1 }));
+    this.dangers = this.marks.filter((m) => m.hit && m.icon !== "pile");
+    const v = new DataView(buf), n = Math.floor(buf.byteLength / 7), a = this.soundings = new Array(n);
+    for (let i = 0; i < n; i++) a[i] = { z: v.getUint8(7 * i) / 8, lon: -121.02 + (v.getUint16(7 * i + 1, true) / 65535) * 4.04, lat: 32.3 + (v.getUint16(7 * i + 3, true) / 65535) * 2.45, m: v.getInt16(7 * i + 5, true) / 10 };
+  }
+}
+export const CLOSE = 0.1; // nm: closer than this to the way, a rock is worth a word
+// Rocks, wrecks and obstructions close to the way, in the order one comes to them. Only the nearest within half a mile of way counts.
+export function dangers(way, all) {
+  const out = []; let done = 0;
+  for (let i = 1; i < way.length; i++) {
+    const a = way[i - 1], b = way[i], k = Math.cos((a.lat * Math.PI) / 180) * 60, x = (b.lon - a.lon) * k, y = (b.lat - a.lat) * 60, l = Math.hypot(x, y); if (!l) continue;
+    const s = Math.min(a.lat, b.lat) - 0.01, n = Math.max(a.lat, b.lat) + 0.01, w = Math.min(a.lon, b.lon) - 0.01, e = Math.max(a.lon, b.lon) + 0.01;
+    for (const m of all) {
+      if (m.lat < s || m.lat > n || m.lon < w || m.lon > e) continue;
+      const u = (m.lon - a.lon) * k, v = (m.lat - a.lat) * 60, f = Math.min(1, Math.max(0, (u * x + v * y) / (l * l))), off = Math.hypot(u - f * x, v - f * y);
+      if (off < CLOSE) out.push({ m, nm: done + f * l, off, right: u * y - v * x > 0 });
+    }
+    done += l;
+  }
+  const kept = []; for (const o of out.sort((p, q) => p.off - q.off)) if (!kept.some((p) => Math.abs(p.nm - o.nm) < 0.5)) kept.push(o);
+  return kept.sort((p, q) => p.nm - q.nm);
+}
+// The nearest danger the boat is heading for: within half a mile and close to its course, or right beside it.
+export function ahead(p, cog, all) {
+  let best = null; const k = Math.cos((p.lat * Math.PI) / 180) * 60;
+  for (const m of all) {
+    const v = (m.lat - p.lat) * 60; if (Math.abs(v) > 0.5) continue; const u = (m.lon - p.lon) * k, nm = Math.hypot(u, v); if (nm > 0.5 || (best && nm >= best.nm)) continue;
+    const c = ((cog ?? 0) * Math.PI) / 180, fore = u * Math.sin(c) + v * Math.cos(c), side = Math.abs(u * Math.cos(c) - v * Math.sin(c));
+    if (nm < 0.03 || (cog != null && fore > 0 && side < 0.03 + nm * 0.08)) best = { m, nm };
+  }
+  return best;
 }

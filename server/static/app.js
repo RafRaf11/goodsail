@@ -6,7 +6,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
 const S = {
   fc: null, obs: null, warnings: null, tides: null, geo: null, depth: null,
   t: null, spot: store.get("home", C.PLACES.find((p) => p.name === "Marina del Rey")), layer: store.get("layer", "wind"), base: store.get("base", "simple"),
-  limits: { ...C.LIMITS, ...store.get("limits", {}) }, theme: store.get("theme", "auto"), lanes: store.get("lanes", true), areas: null, me: null, head: null, playing: 0, failed: false, busy: false,
+  limits: { ...C.LIMITS, ...store.get("limits", {}) }, theme: store.get("theme", "auto"), lanes: store.get("lanes", true), marks: store.get("marks", true), areas: null, me: null, head: null, playing: 0, failed: false, busy: false,
   route: { from: null, to: null, speed: 5, ...store.get("route", {}) }, routing: false, pick: null, leg: null, nav: false, hold: false, fix: null, trail: store.get("trail", true), track: store.get("track", []).filter((p) => p[2] > Date.now() / 1000 - 7 * 86400), // the route check: on or off, which end the next tap sets, the chosen hour under way
 };
 const ICON = { play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>', stop: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>' };
@@ -63,7 +63,7 @@ function makeMap() {
         chartfine: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 13, maxzoom: 17, bounds: [-121.1, 32.2, -116.95, 34.8] },
         photo: { type: "raster", tiles: ["https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 16, attribution: "Imagery: USGS" },
         field: { type: "canvas", canvas: field, animate: false, coordinates: [[B.w, B.n], [B.e, B.n], [B.e, B.s], [B.w, B.s]] },
-        land: { type: "geojson", data: S.geo.land, tolerance: 0.2 }, detail: { type: "geojson", data: S.detail, tolerance: 0.3 }, zones: { type: "geojson", data: S.geo.zones },
+        land: { type: "geojson", data: S.geo.land, tolerance: 0.2 }, detail: { type: "geojson", data: S.detail, tolerance: 0.3 }, zones: { type: "geojson", data: S.geo.zones }, lines: { type: "geojson", data: S.lines, tolerance: 0.3 },
       },
       layers: [
         { id: "bg", type: "background", paint: { "background-color": seaColour() } },
@@ -76,6 +76,7 @@ function makeMap() {
         ...[3, 2, 1, 0].map((k) => ({ id: "road" + k, type: "line", source: "detail", minzoom: ROAD_FROM[k], filter: ["==", ["get", "k"], k], layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": roadColour(k), "line-width": ["interpolate", ["linear"], ["zoom"], 8, ROAD_WIDE[k], 14, ROAD_WIDE[k] * 2.3] } })),
         { id: "border", type: "line", source: "detail", filter: ["==", ["get", "k"], 6], paint: { "line-color": borderColour(), "line-width": 1.4 } },
         { id: "field", type: "raster", source: "field", paint: { "raster-fade-duration": 0, "raster-opacity": 0.85 } },
+        ...LINES.map(([id, from, filter, , , width, dash]) => ({ id, type: "line", source: "lines", minzoom: from, filter, layout: { "line-join": "round" }, paint: { "line-color": lineColour(id), "line-width": width, "line-opacity": 0.8, ...(dash ? { "line-dasharray": dash } : {}) } })),
         { id: "coast", type: "line", source: "land", paint: { "line-color": coast(), "line-width": 1 } },
       ],
     },
@@ -88,6 +89,10 @@ function makeMap() {
   map.on("click", tap);
   window.__map = map;
 }
+// Depth lines and areas of the sea chart: from which zoom, which kinds (build_chart.py), colour on light and on dark or pictures, width, dashes. Same in the app's Sea.kt.
+const LINES = [["deep", 7.5, [">=", ["get", "k"], 20], "#6F93B8", "#7FA6CF", 0.7], ["mid", 9, ["all", [">=", ["get", "k"], 14], ["<", ["get", "k"], 20]], "#4E7BA8", "#8FB8E0", 0.9], ["shoal", 9.5, ["all", [">=", ["get", "k"], 10], ["<", ["get", "k"], 14]], "#1D5C96", "#A9D0F5", 1.4],
+  ["anchorage", 10, ["==", ["get", "k"], 1], "#A81E80", "#F08AD0", 1.3, [5, 3]], ["kelp", 11, ["==", ["get", "k"], 2], "#147A4B", "#5BC892", 1.2, [1, 2]], ["foul", 11, ["==", ["get", "k"], 3], "#0B1626", "#E6EDF5", 1.2, [1, 2]], ["cable", 10.5, ["in", ["get", "k"], ["literal", [5, 8]]], "#A81E80", "#F08AD0", 1, [2, 2, 6, 2]], ["fairway", 11, ["==", ["get", "k"], 6], "#5A6778", "#B6C3D4", 1.2, [6, 4]], ["farm", 10, ["==", ["get", "k"], 7], "#0B1626", "#E6EDF5", 1.2, [6, 3]]];
+const lineColour = (id) => LINES.find((l) => l[0] === id)[S.base === "photo" || isDark() ? 4 : 3];
 function restyle() {
   if (!ready) return;
   const show = (id, on) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
@@ -96,6 +101,7 @@ function restyle() {
   map.setPaintProperty("coast", "line-color", coast());
   show("chart", S.base === "chart"); show("chartwide", S.base === "chart"); show("border", S.base === "simple"); map.setPaintProperty("border", "line-color", borderColour()); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
   for (let k = 0; k < 4; k++) { show("road" + k, S.base === "simple"); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
+  for (const [id] of LINES) { show(id, S.marks && S.base !== "chart"); map.setPaintProperty(id, "line-color", lineColour(id)); }
   map.setPaintProperty("field", "raster-opacity", S.base === "simple" ? 0.85 : S.base === "chart" ? 0.38 : 0.5);
 }
 const room = () => (innerWidth >= 900 ? { left: 420, top: 20, right: 90, bottom: 20 } : { top: 96, bottom: 180, left: 4, right: 4 }), inArea = (lat, lon) => lat >= B.s && lat <= B.n && lon >= B.w && lon <= B.e;
@@ -151,6 +157,7 @@ function drawOver() {
   const zoom = map.getZoom(), big = new Set(["Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"]);
   for (const { p, q } of spots) labels.push([q.x - 11, q.y - 11, q.x + 11, q.y + 11]);
   const way = !far && S.routing && R ? drawnWay(labels) : null; // before the names, so that none covers an hour
+  const chart = far || !S.chart ? null : drawMarks(g, W, H, free, text, labels);
   const names = [];
   for (const { p, q } of spots.sort((a, b) => big.has(b.p.name) - big.has(a.p.name))) {
     if (zoom < 7.2 && !big.has(p.name)) continue;
@@ -188,6 +195,7 @@ function drawOver() {
     g.lineCap = "round"; g.lineJoin = "round"; path(); g.strokeStyle = halo; g.lineWidth = 5; g.stroke(); path(); g.strokeStyle = ink; g.lineWidth = 2.4; g.stroke();
     text(num, q.x, q.y + 0.5, 13, "center", 700);
   }
+  chart?.later();
   for (const { s, q } of buoys) {
     g.beginPath(); g.moveTo(q.x, q.y - 7); g.lineTo(q.x + 7, q.y); g.lineTo(q.x, q.y + 7); g.lineTo(q.x - 7, q.y); g.closePath();
     g.fillStyle = "#FFC542"; g.fill(); g.strokeStyle = ink; g.lineWidth = 1.8; g.stroke(); hits.push({ x: q.x, y: q.y, buoy: s });
@@ -201,6 +209,42 @@ function drawOver() {
   for (const [s, x, y, al] of names) text(s, x, y, 13, al);
   if (S.spot && !S.routing && !(far && inArea(S.spot.lat, S.spot.lon))) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
 }
+// Buoys, lights, rocks and wrecks as on a sea chart, from the zoom build_chart.py gave each. What matters comes before the arrows, soundings and the rest take the room that's left. Same in the app's Sea.kt.
+const paths = new Map(), LATER = new Set(["bed", "kelp", "landmark", "name", "rockunder"]), WORDS_FROM = 11.5;
+function shape(d) { // M L C Z as in SVG, O x y r is a circle
+  if (!paths.has(d)) paths.set(d, new Path2D(d.replace(/O(\S+) (\S+) ([\d.]+)/g, (_, x, y, r) => `M${+x + +r} ${y}A${r} ${r} 0 1 1 ${x - r} ${y}A${r} ${r} 0 1 1 ${+x + +r} ${y}`))); return paths.get(d);
+}
+function symbol(g, x, y, m) {
+  const parts = [...(m.lit ? S.chart.icons.flare : []), ...S.chart.icons[m.icon]]; g.save(); g.translate(x, y); g.lineJoin = g.lineCap = "round"; g.strokeStyle = "rgba(255,255,255,.9)";
+  for (const [, , w, d] of parts) { g.lineWidth = w + 2.6; g.stroke(shape(d)); }
+  for (const [fill, line, w, d] of parts) { if (fill) { g.fillStyle = fill; g.fill(shape(d)); } if (line) { g.strokeStyle = line; g.lineWidth = w; g.stroke(shape(d)); } }
+  g.restore();
+}
+function drawMarks(g, W, H, free, text, labels) {
+  const zoom = map.getZoom(), show = S.marks && S.base !== "chart", b = map.getBounds(), w = b.getWest() - 0.01, e = b.getEast() + 0.01, s = b.getSouth() - 0.01, n = b.getNorth() + 0.01, late = [];
+  if (!S.marks && S.base !== "chart") return null;
+  const seen = []; for (const m of S.chart.marks) { if (m.z > zoom) break; if (m.lon > w && m.lon < e && m.lat > s && m.lat < n) seen.push(m); }
+  for (const m of seen) {
+    const q = map.project([m.lon, m.lat]); if (m.icon !== "name") hits.push({ x: q.x, y: q.y - (/^(red|green|rg|gr|safe|yellow|white|danger|sign)/.test(m.icon) ? 5 : 0), mark: m }); if (!show) continue;
+    if (LATER.has(m.icon)) { late.push([m, q]); continue; }
+    symbol(g, q.x, q.y, m); labels.push([q.x - 8, q.y - 11, q.x + 8, q.y + 8]);
+    if (m.label && (zoom >= WORDS_FROM || m.icon === "light" && zoom >= 9.5)) late.push([m, q, true]);
+  }
+  return { later() {
+    if (!show) return;
+    for (const [m, q, words] of late) {
+      if (words) { g.font = "600 11px system-ui,sans-serif"; const l = g.measureText(m.label).width + 4; if (free(q.x + 10, q.y - 14, l, 14)) text(m.label, q.x + 12, q.y - 7, 11, "left"); else if (free(q.x - 10 - l, q.y - 14, l, 14)) text(m.label, q.x - 12, q.y - 7, 11, "right"); }
+      else if (m.icon === "name" || m.icon === "bed") { const t = m.label || m.name, size = m.icon === "bed" ? 10 : 12; g.font = `italic 600 ${size}px system-ui,sans-serif`; const l = g.measureText(t).width + 6; if (!free(q.x - l / 2, q.y - 8, l, 16)) continue; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = "rgba(255,255,255,.85)"; g.strokeText(t, q.x, q.y); g.fillStyle = m.icon === "bed" ? "#6A4A1E" : "#274B70"; g.fillText(t, q.x, q.y); }
+      else if (free(q.x - 7, q.y - 7, 14, 14)) symbol(g, q.x, q.y, m);
+    }
+    for (const d of S.chart.soundings) { // feet above, metres below
+      if (d.z > zoom) break; if (d.lon < w || d.lon > e || d.lat < s || d.lat > n) continue; const q = map.project([d.lon, d.lat]); if (q.x < 0 || q.y < 0 || q.x > W || q.y > H || !free(q.x - 17, q.y - 13, 34, 26)) continue;
+      const ink = d.m < 5.5 ? "#0F4C86" : "#2F4A66", ft = Math.round(d.m / C.M), m = Math.abs(d.m) < 20 ? d.m.toFixed(1) : Math.round(d.m); g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.strokeStyle = "rgba(255,255,255,.8)"; g.lineWidth = 3;
+      for (const [t, y, font] of [[ft + " ft", -5.5, d.m < 5.5 ? "700 11px" : "500 11px"], [m + " m", 6, "500 10px"]]) { g.font = font + " system-ui,sans-serif"; g.strokeText(t, q.x, q.y + y); g.fillStyle = ink; g.fillText(t, q.x, q.y + y); }
+    }
+  } };
+}
+const markName = (m) => m.name || m.text[0].split(/[:.,]/)[0];
 // Shipping lanes and restricted areas in the magenta of nautical charts. Hatched: only with permission. Dashed: may be closed. Dotted: passing is fine. Same in the app's Sea.kt.
 function drawAreas(g, W, H, ink) {
   const o = map.project([0, 0]), x1 = map.project([1, 0]).x - o.x, mile = x1 / 60 / Math.cos((33.5 * Math.PI) / 180), near = mile >= 4, at = ([x, y]) => map.project([x, y]);
@@ -224,11 +268,12 @@ function drawAreas(g, W, H, ink) {
 function tap(e) {
   const l = e.lngLat;
   if (map.getZoom() < FAR && l.lng > B.w - 0.5 && l.lng < B.e + 0.5 && l.lat > B.s - 0.5 && l.lat < B.n + 1) return map.fitBounds([[-120.9, 32.4], [-117, 34.6]], { padding: room() }); // from far away the area is a button
-  const h = hits.map((h) => ({ ...h, d: Math.hypot(h.x - e.point.x, h.y - e.point.y) })).filter((h) => h.d < 24).sort((a, b) => a.d - b.d)[0];
+  const h = hits.map((h) => ({ ...h, d: Math.hypot(h.x - e.point.x, h.y - e.point.y) })).filter((h) => h.d < (h.mark ? 16 : 24) && !(h.mark && S.routing)).sort((a, b) => a.d - b.d)[0];
   if (h?.leg != null) return under(h.leg);
   if (S.nav) return; if (S.routing) return S.pick && end(S.pick, h?.place ?? { name: h?.buoy?.name ?? spotName(l.lat, l.lng), lat: h?.buoy?.lat ?? l.lat, lon: h?.buoy?.lon ?? l.lng }, true);
   if (h?.place) S.spot = h.place;
   else if (h?.buoy) S.spot = { name: h.buoy.name, lat: h.buoy.lat, lon: h.buoy.lon, buoy: h.buoy.id };
+  else if (h?.mark) S.spot = { name: markName(h.mark), lat: h.mark.lat, lon: h.mark.lon, mark: h.mark };
   else S.spot = { name: spotName(e.lngLat.lat, e.lngLat.lng), lat: e.lngLat.lat, lon: e.lngLat.lng };
   panel(); drawOver();
 }
@@ -274,7 +319,7 @@ function moment() {
   if (expired()) { b.className = "l3"; b.textContent = "Forecast is over"; $("#why").textContent = "The saved forecast has ended. Update as soon as you have a connection."; }
   else {
     b.className = "l" + r.level; b.textContent = `${MARK[r.level]} ${WORD[r.level]}`;
-    $("#why").textContent = !inArea(p.lat, p.lon) ? "Outside the forecast area, which is Southern California (the dashed box)." : r.level === 0 && !sea ? (onLand(p.lat, p.lon) ? "This spot is on land. Tap the water." : "There is no wave forecast here, so no rating.") : r.why.join(", ").replace(/^./, (c) => c.toUpperCase());
+    $("#why").textContent = p.mark ? p.mark.text[0] : !inArea(p.lat, p.lon) ? "Outside the forecast area, which is Southern California (the dashed box)." : r.level === 0 && !sea ? (onLand(p.lat, p.lon) ? "This spot is on land. Tap the water." : "There is no wave forecast here, so no rating.") : r.why.join(", ").replace(/^./, (c) => c.toUpperCase());
   }
   const n = Math.round((S.t - first()) / 36e5); $("#now").classList.toggle("idle", n === 0);
   $("#when").textContent = `${C.dayText(S.t)}, ${C.timeText(S.t)}${n === 0 ? " (now)" : ""}`;
@@ -298,6 +343,7 @@ function rest() {
   if (S.nav) return navRest(); if (S.routing) return routeRest();
   const p = S.spot, v = S.fc.at(S.fc.hour(S.t), p.lat, p.lon), box = $("#rest"), y = box.scrollTop, out = [];
   if (!inArea(p.lat, p.lon)) return box.replaceChildren(el("p", { className: "note", textContent: OUTSIDE }));
+  if (p.mark) out.push(el("h3", { textContent: "On the chart" }), el("div", { className: "card rule" }, el("strong", { textContent: [p.mark.name, p.mark.label].filter(Boolean).join(" · ") || markName(p.mark) }), el("p", { textContent: p.mark.text[0] }), el("small", { textContent: `${spotName(p.lat, p.lon)} · NOAA charts, ${S.chart.made}` })));
   if (!onLand(p.lat, p.lon)) out.push(entry(p));
   const areas = areasAt(p); if (areas.length) out.push(el("h3", { textContent: "Lanes and restricted areas here" }), ...areas.map((a) => { const f = C.flow(a, p); return rule(a, null, f == null ? null : `Ships go towards ${C.sector(f)} (${Math.round(f)}°).`); }));
   const warn = warningsAt(p, null);
@@ -357,8 +403,8 @@ const clock = (t, than) => (C.dayText(t) === C.dayText(than) ? "" : C.dayText(t)
 const lasts = (h) => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
 function plan() {
   const { from: a, to: b, speed } = S.route; R = null; if (!S.fc || !a || !b || C.miles(a, b) < 0.3) return;
-  W ??= new C.Way(ground, S.depth, S.geo.land.features, S.areas);
-  const key = [a.lat, a.lon, b.lat, b.lon].join(); if (plan.key !== key) { plan.key = key; plan.way = W.find(a, b); plan.danger = { ...C.hazards(plan.way, ground, S.depth), passes: C.passes(plan.way, S.areas) }; }
+  W ??= new C.Way(ground, S.depth, S.geo.land.features, S.areas, S.chart?.dangers);
+  const key = [a.lat, a.lon, b.lat, b.lon].join(); if (plan.key !== key) { plan.key = key; plan.way = W.find(a, b); plan.danger = { ...C.hazards(plan.way, ground, S.depth), passes: C.passes(plan.way, S.areas), rocks: S.chart ? C.dangers(plan.way, S.chart.dangers) : [] }; }
   const list = C.stops(plan.way, speed), warn = new Map(list.map((s) => [s, warningsAt(s, null)]));
   const at = (s, t) => ({ v: S.fc.at(S.fc.hour(t), s.lat, s.lon), warnings: warn.get(s).filter((w) => C.activeAt(w, t)) }), trip = (t) => C.voyage(list, t, S.fc.end, at, S.limits, plan.danger);
   const slots = []; for (let t = expired() ? S.fc.start : first(); t <= last(); t += 36e5) slots.push({ t, level: trip(t).level, day: C.daylight(t, a.lat, a.lon) });
@@ -409,11 +455,14 @@ function routeRest() {
   // Only this part is new after another speed, so the field being typed in stays.
   const part = el("div", { id: "news" }), news = () => part.replaceChildren(...(R ? routeNews() : [])); news(); box.replaceChildren(...out, part); box.scrollTop = y;
 }
+// Within 0.1 nm of the way, with how far along it they are.
+const rocks = (list, done) => [el("div", { className: "card rule" }, ...list.slice(0, 12).map((r) => el("p", { textContent: `${C.pair(C.both.far(r.nm - done))} on, ${C.pair(C.both.near(r.off))} to the ${r.right ? "right" : "left"}: ${r.m.name ? r.m.name + ", " : ""}${r.m.text[0].replace(/^./, (c) => (r.m.name ? c.toLowerCase() : c))}` })), ...(list.length > 12 ? [el("small", { textContent: `and ${list.length - 12} more, see the map` })] : []))];
 function routeNews() {
   const v = R.now, out = [], day = (t) => `${C.dayText(t)}, ${C.timeText(t)}`, both = (x, f) => (x == null ? ["no data", ""] : f(x));
   out.push(el("h3", { textContent: `Leaving ${day(S.t)}` }), el("div", { className: "cards" }, card("Arrival", clock(v.arrive, S.t), `${lasts(v.legs.at(-1).h)} under way`, C.dayText(v.arrive)), card("Distance", ...C.both.far(R.nm), "round land, shallow water and closed areas"), card("Strongest wind", ...both(v.wind, C.both.speed), v.gust == null ? "" : `gusts ${C.pair(C.both.speed(v.gust))}`), card("Highest waves", ...both(v.wave, C.both.height))));
   if (v.ahead) out.push(el("p", { className: "note", textContent: `The wind comes from ahead in ${v.ahead} of ${v.legs.length} hours. Tacking takes longer than shown here.` }));
   const led = plan.danger.passes; if (led.length) out.push(el("h3", { textContent: "Lanes and restricted areas on the way" }), ...led.map((p) => { const t = (nm) => clock(S.t + (nm / S.route.speed) * 36e5, S.t), a = t(p.from), z = t(p.to); return rule(p.a, a === z ? `at ${a}` : `${a} to ${z}`, p.side && `Ships come ${p.side}.`); }));
+  if (plan.danger.rocks.length) out.push(el("h3", { textContent: "Rocks and wrecks close to the way" }), ...rocks(plan.danger.rocks, 0));
   const good = C.windows(R.slots, 1), b = C.best(R.slots, S.t), go = (t, text) => { const x = el("button", { textContent: text }); x.onclick = () => setTime(t); return x; };
   out.push(el("h3", { textContent: "When to leave" }));
   if (good.length) out.push(...good.slice(0, 6).map((w) => el("div", { className: "row" }, el("span", { textContent: `${C.dayText(w.from)}: ${C.timeText(w.from)}${w.to - w.from > 36e5 ? " to " + C.timeText(w.to - 36e5) : ""}` }), go(w.from, "Leave " + C.timeText(w.from)))), el("p", { className: "note", textContent: "Good all the way and in daylight, for departures on the hour." }));
@@ -422,7 +471,7 @@ function routeNews() {
     const x = el("button", {}, el("b", { textContent: clock(l.t, S.t) }), el("i", { className: "l" + l.level, textContent: MARK[l.level] }), el("span", {}, el("span", { textContent: l.v.wind == null ? "No wind forecast" : `Wind ${C.pair(C.both.speed(l.v.wind))}${l.v.wdir == null ? "" : " from " + C.sector(l.v.wdir)}` }),
       el("small", { textContent: [C.pointOfSail(l.angle), l.v.gust != null && `gusts ${C.pair(C.both.speed(l.v.gust))}`].filter(Boolean).join(", ") }), el("small", { textContent: [l.v.wave == null ? "no wave forecast" : `waves ${C.pair(C.both.height(l.v.wave))}`, l.day ? "" : "dark"].filter(Boolean).join(", ") }), el("small", { textContent: i === v.legs.length - 1 ? "Arrival" : i ? `after ${C.pair(C.both.far(l.nm))}` : "Departure" })));
     x.setAttribute("aria-pressed", S.leg === i); x.setAttribute("aria-label", `${clock(l.t, S.t)}: ${WORD[l.level]}, show on the map`); x.onclick = () => { if (innerWidth < 900 && $("#panel").classList.contains("open")) $("#grip").click(); under(i); }; return x;
-  })), el("p", { className: "note", textContent: "For planning only, not for navigation. The way is a rough one: round land, shallow water and closed areas, and across shipping lanes the short way. It doesn't know buoys, other boats or closures announced by radio. Your boat speed is taken as constant, without current. All times are Pacific time." }));
+  })), el("p", { className: "note", textContent: "For planning only, not for navigation. The way is a rough one: round land, shallow water and closed areas, and across shipping lanes the short way. It keeps away from charted rocks and wrecks where it can, but it doesn't follow buoys and doesn't know other boats or closures announced by radio. Your boat speed is taken as constant, without current. All times are Pacific time." }));
   return out;
 }
 // Where the hours lie on the screen; keeps the arrows off the line.
@@ -463,7 +512,7 @@ function navMoment() {
   const b = $("#badge"), g = S.me && R ? C.guide(R.way, S.me) : null, go = $("#go"); b.className = "l9"; go.textContent = "New route"; go.setAttribute("aria-label", "New route from my position"); go.hidden = !g || g.off < 0.2 || g.arrived;
   if (!g) { b.textContent = "…"; $("#why").textContent = "Looking for your position…"; $("#when").textContent = ""; return; }
   b.textContent = g.arrived ? "Arrived" : `Steer ${deg(g.steer)} ${C.sector(g.steer)}`;
-  $("#why").textContent = cap([...(old() ? [`the position is from ${C.age(Date.now() - S.fix.t)}`] : []), ...(C.crosses(S.me, g.aim, ground) ? ["land lies on the straight line to the route"] : []), ...C.advice(g, old() ? null : S.fix?.kn, S.fix?.cog, plan.danger.passes)]);
+  $("#why").textContent = cap([...(old() ? [`the position is from ${C.age(Date.now() - S.fix.t)}`] : []), ...(C.crosses(S.me, g.aim, ground) ? ["land lies on the straight line to the route"] : []), ...C.advice(g, old() ? null : S.fix?.kn, S.fix?.cog, plan.danger.passes, S.chart && !old() ? C.ahead(S.me, S.fix?.kn >= 1 ? S.fix.cog : null, S.chart.dangers) : null)]);
   const kn = S.fix?.kn, eta = Date.now() + (g.left / pace()) * 36e5;
   $("#when").replaceChildren(el("span", { textContent: kn == null ? "Speed unknown" : C.pair(C.both.slow(kn)) }), el("span", { textContent: g.arrived ? "" : `${nmText(g.left)}, arrive ${clock(eta, Date.now())}` }));
 }
@@ -480,7 +529,7 @@ function navRest() {
   out.push(el("h3", { textContent: "Now" }), cards); const w = ahead.v;
   if (w) out.push(el("h3", { textContent: "Forecast for the rest of the trip" }), el("p", { className: "l" + w.level }, el("b", { textContent: `${MARK[w.level]} ${WORD[w.level]}` })), el("p", { className: "note", textContent: cap(w.why) + "." }));
   const led = plan.danger.passes.filter((p) => p.to > g.nm); if (led.length) out.push(el("h3", { textContent: "Lanes and restricted areas ahead" }), ...led.map((p) => rule(p.a, p.from <= g.nm ? "you are in it" : `about ${at(p.from)}, in ${nmText(p.from - g.nm)}`, p.side && `Ships come ${p.side}.`)));
-  out.push(el("p", { className: "note", textContent: "A help, not a chart plotter: it knows no buoys, rocks close to the shore or other boats. Keep a lookout and use the nautical chart. Directions are true, not magnetic. Keep this page open: in the background or with the screen off, a website gets no position." }));
+  out.push(el("p", { className: "note", textContent: "A help, not a chart plotter: the way doesn't follow buoys, not every rock is charted, and it knows no other boats. Keep a lookout and use the nautical chart. Directions are true, not magnetic. Keep this page open: in the background or with the screen off, a website gets no position." }));
   box.replaceChildren(...out); box.scrollTop = y;
 }
 function drawAim(g, ink) {
@@ -567,6 +616,13 @@ function all() {
 }
 
 // ---- settings ----
+// The symbols of the map with their meaning.
+const KEY = [["red", "Keep on your right coming in"], ["green", "Keep on your left coming in"], ["safe", "Safe water, harbour approach"], ["yellow", "Special mark"], ["white", "Warning or rule"], ["redday", "Red beacon"], ["greenday", "Green beacon"], ["light", "Lighthouse"], ["lamp", "Light"], ["rock", "Rock"], ["rockunder", "Rock under water"], ["wreck", "Wreck"], ["obstruction", "Obstruction"], ["pile", "Pile"], ["mooring", "Mooring buoy"], ["anchor", "Anchorage"], ["kelp", "Kelp"], ["bridge", "Bridge or power line"]];
+function key() {
+  if (!S.chart) return ""; const box = el("div", { className: "key" });
+  for (const [icon, name] of KEY) { const c = el("canvas", { width: 80, height: 80 }), g = c.getContext("2d"); g.scale(2, 2); symbol(g, 20, /day|red|green|safe|yellow|white/.test(icon) ? 26 : 20, { icon }); box.append(el("span", {}, c, name)); }
+  return box;
+}
 async function setup() {
   const box = $("#setup"), out = [];
   out.push(el("h3", { textContent: "My limits" }), el("p", { className: "note", textContent: "Conditions are bad from these values on, and caution from three quarters of them." }));
@@ -583,6 +639,8 @@ async function setup() {
   out.push(await chartBox());
   const lanes = el("input", { type: "checkbox", checked: S.lanes }); lanes.onchange = () => { S.lanes = lanes.checked; store.set("lanes", S.lanes); drawOver(); };
   out.push(el("h3", { textContent: "Map" }), el("label", { className: "check" }, lanes, el("span", { textContent: "Shipping lanes and restricted areas" })), el("p", { className: "note", textContent: "Arrows: where the ships go. Hatched: only with permission. Dashed: may be closed, ask first. Dotted: passing is fine. Black squares: oil platforms. The nautical chart shows its own. The route check always knows them." }));
+  const marks = el("input", { type: "checkbox", checked: S.marks }); marks.onchange = () => { S.marks = marks.checked; store.set("marks", S.marks); restyle(); drawOver(); };
+  out.push(el("label", { className: "check" }, marks, el("span", { textContent: "Buoys, lights, rocks and depths" })), el("p", { className: "note", textContent: "As on a sea chart; the closer you zoom in, the more there is. Tap a symbol to read what it means. Depths are at low tide." }), key());
   const trail = el("input", { type: "checkbox", checked: S.trail }), wipe = el("button", { textContent: "Delete the red line", disabled: !S.track.length }); trail.onchange = () => { S.trail = trail.checked; store.set("trail", S.trail); drawOver(); }; wipe.onclick = () => { S.track = []; keep(); wipe.disabled = true; drawOver(); };
   out.push(el("label", { className: "check" }, trail, el("span", { textContent: "Where I have been (red line)" })), el("p", { className: "note", textContent: "Drawn while your position is shown and this page is open. Kept for 7 days, only on this device." }), wipe);
   const th = el("select", {}, ...[["auto", "Same as the device"], ["light", "Light"], ["dark", "Dark"]].map(([v, t]) => el("option", { value: v, textContent: t, selected: S.theme === v })));
@@ -590,7 +648,7 @@ async function setup() {
   out.push(el("h3", { textContent: "Appearance" }), th, el("h3", { textContent: "Where the data comes from" }));
   const run = S.fc?.head.runs ?? {}, t = (x) => (x ? `${C.dayText(Date.parse(x))}, ${C.timeText(Date.parse(x))}` : "not available");
   out.push(el("ul", {}, ...[`Wind: NOAA HRRR (${t(run.wind)}), after 48 h NBM (${t(run.wind_later)})`, `Waves: NOAA coastal wave models (${t(run.waves_lox)} and ${t(run.waves_sgx)}), further out GFS wave (${t(run.waves)})`, `Currents: NOAA West Coast model (${t(run.currents)})`,
-    "Measurements: National Data Buoy Center. Tides: NOAA CO-OPS. Warnings: National Weather Service", "Shipping lanes and restricted areas: NOAA charts and federal rules (33 CFR) of December 2026. New closures are only in the Local Notice to Mariners and on VHF 16", "Depths: NOAA NCEI. Coastline: OpenStreetMap contributors"].map((x) => el("li", { className: "note", textContent: x }))),
+    "Measurements: National Data Buoy Center. Tides: NOAA CO-OPS. Warnings: National Weather Service", "Shipping lanes and restricted areas: NOAA charts and federal rules (33 CFR) of December 2026. New closures are only in the Local Notice to Mariners and on VHF 16", `Buoys, lights, rocks, wrecks and soundings: NOAA electronic charts of ${S.chart.made}. Buoys can be moved: the Local Notice to Mariners has the latest`, "Depths of the grid: NOAA NCEI. Coastline: OpenStreetMap contributors"].map((x) => el("li", { className: "note", textContent: x }))),
     el("p", { className: "note", textContent: "Your position, compass, red line, home spot and limits stay on this device." }));
   box.replaceChildren(...out);
 }
@@ -677,7 +735,7 @@ new ResizeObserver(() => { if (S.fc && !$("#panel").classList.contains("open")) 
 addEventListener("online", update);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.fc) { all(); if (Date.now() - (S.obs ? Date.parse(S.obs.made) : 0) > 15 * 6e4) update(); } });
 setInterval(() => { if (!document.hidden) { ageLine(); if (S.nav && S.fc) { if (S.t < first()) all(); else moment(); } if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);
-const [geo, roads, names, depth, areas] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("roads.bin").then((r) => r.arrayBuffer()), fetch("names.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null), fetch("areas.json").then((r) => r.json())]);
-S.geo = geo; S.detail = C.shapes(roads); S.names = names.filter((n) => !C.PLACES.some((p) => p.name === n[0])); if (depth) S.depth = new C.Depth(depth); S.areas = new C.Areas(areas);
+const [geo, roads, names, depth, areas, marks, soundings, lines] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("roads.bin").then((r) => r.arrayBuffer()), fetch("names.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null), fetch("areas.json").then((r) => r.json()), fetch("marks.json").then((r) => r.json()), fetch("soundings.bin").then((r) => r.arrayBuffer()), fetch("lines.bin").then((r) => r.arrayBuffer())]);
+S.geo = geo; S.detail = C.shapes(roads); S.names = names.filter((n) => !C.PLACES.some((p) => p.name === n[0])); if (depth) S.depth = new C.Depth(depth); S.areas = new C.Areas(areas); S.chart = new C.Chart(marks, soundings); S.lines = C.shapes(lines);
 landPath(); ground = C.landIndex(S.geo.land.features); await saved(); makeMap(); all(); update();
 if (Date.now() - store.get("nav", 0) < 18 * 36e5) { routing(true); if (R && !S.pick) navigate(true); else routing(false); } // the page was closed or thrown out under way

@@ -37,7 +37,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     var layer = "wind"; var base = "simple"; var time = 0L; var spot: Spot? = null; var me: Spot? = null; var levels: Map<String, Int> = emptyMap()
     var onTap: (Spot) -> Unit = {}; var onLeg: (Int) -> Unit = {}
     var routing = false; var ends = emptyList<Pair<String, Spot>>(); var way = emptyList<Point>(); var legs = emptyList<Leg>(); var leg = -1   // the route check
-    var lanes = true; var needle: View? = null   // the arrow at the own position is a view of its own: turning it doesn't draw the map again
+    var lanes = true; var marks = true; var needle: View? = null   // the arrow at the own position is a view of its own: turning it doesn't draw the map again
     var nav = false; var held = false; var trail = true   // navigation; the map was moved by hand; the red line
     var free = Rect()  // paddings covered by bars and the panel
     private val d = resources.displayMetrics.density; private val tiles = Tiles(c.applicationContext) { invalidate() }
@@ -86,6 +86,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); painter.shutdown(); tiles.close() }
 
     // ---- drawing ----
+    init { geo.waiting = { post { invalidate() } } }
     private class Hit(val x: Float, val y: Float, val s: Spot, val leg: Int = -1)
     private val hits = ArrayList<Hit>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG); private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -165,6 +166,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
             g.drawBitmap(b, null, RectF(sx(W), sy(N), sx(E), sy(S)), pic); g.restore(); pic.alpha = 255
         }
         if (base == "simple") drawLand(g, path, dark)
+        if (marks && base != "chart") drawLines(g, dark || base == "photo")
         val edge = RectF(sx(W), sy(N), sx(E), sy(S)); val bright = if (dark && base == "simple") 0xFF4FD1C5.toInt() else 0xFF0B7A6F.toInt()
         line.color = halo; line.strokeWidth = 4 * d; if (base != "simple") g.drawRect(edge, line); line.color = bright; line.strokeWidth = 2 * d; line.pathEffect = dashes; g.drawRect(edge, line); line.pathEffect = null
         if (zoom < 7.4) { write(g, "Forecast area", edge.centerX(), edge.top - 11 * d, 12.5f, Paint.Align.CENTER); taken += RectF(edge.centerX() - 46 * d, edge.top - 21 * d, edge.centerX() + 46 * d, edge.top) }
@@ -176,7 +178,8 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         val seen = PLACES.map { Hit(sx(it.lon), sy(it.lat), it) }.filter { it.x > -20 * d && it.y > -20 * d && it.x < width + 20 * d && it.y < height + 20 * d }
         val main = setOf("Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"); val names = ArrayList<Triple<Hit, Float, Paint.Align>>()
         for (p in seen) taken += RectF(p.x - 11 * d, p.y - 11 * d, p.x + 11 * d, p.y + 11 * d)
-        val marks = if (way.isEmpty()) emptyList() else keepClear()   // before the names, so that none covers an hour
+        val hours = if (way.isEmpty()) emptyList() else keepClear()   // before the names, so that none covers an hour
+        val chart = geo.chartNow; val late = if (chart == null) emptyList() else drawSigns(g, chart)
         text.textSize = 13 * d
         for (p in seen.sortedByDescending { it.s.name in main }) {
             if (zoom < 7.2 && p.s.name !in main) continue; val w = text.measureText(p.s.name) + 4 * d; val o = (if (p.s.name == spot?.name) 19 else 12) * d
@@ -195,6 +198,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
                 val c = f.corners(lat, lon); val v = f.value(layer, n, c) ?: continue; val a = f.angle(dir, n, c) ?: continue; val x = sx(lon); val y = sy(lat); if (!room(x - 23 * d, y - 21 * d, 46 * d, 42 * d)) continue
                 arrow(g, x, y, if (layer == "cur") a else a + 180); write(g, r(v, if (layer == "cur") 1 else 0), x, y, 13f, Paint.Align.CENTER) }
             j++ }
+        if (chart != null) drawLate(g, chart, late)
         for ((_, h) in buoys) {
             val p = Path().apply { moveTo(h.x, h.y - 7 * d); lineTo(h.x + 7 * d, h.y); lineTo(h.x, h.y + 7 * d); lineTo(h.x - 7 * d, h.y); close() }
             fill.color = 0xFFFFC542.toInt(); g.drawPath(p, fill); line.color = ink; line.strokeWidth = 1.8f * d; g.drawPath(p, line); hits += h
@@ -203,9 +207,58 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
             val l = levels[p.s.name] ?: NONE; fill.color = intArrayOf(0xFF5A6778.toInt(), 0xFF147A4B.toInt(), 0xFFFFC542.toInt(), 0xFFB3261E.toInt())[l]; g.drawCircle(p.x, p.y, 9 * d, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawCircle(p.x, p.y, 9 * d, line)
             text.style = Paint.Style.FILL; text.textSize = 12 * d; text.textAlign = Paint.Align.CENTER; text.color = if (l == CARE) ink else Color.WHITE; g.drawText(MARKS[l], p.x, p.y - (text.ascent() + text.descent()) / 2, text); hits += p
         }
-        if (way.isNotEmpty()) drawWay(g, marks); drawTrail(g); if (nav && way.size > 1) drawAim(g); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
+        if (way.isNotEmpty()) drawWay(g, hours); drawTrail(g); if (nav && way.size > 1) drawAim(g); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
         for ((p, x, al) in names) write(g, p.s.name, x, p.y, 13f, al)
         dot(g, dark)
+    }
+    // ---- the sea chart ---- same look as in app.js, which zooms one less
+    private class Line(val from: Double, val kinds: IntRange, val light: String, val dark: String, val width: Float, val dash: FloatArray? = null) { var r = FloatArray(1024); var n = 0; val p = Path() }
+    private val lines = listOf(Line(8.5, 20..99, "#6F93B8", "#7FA6CF", .7f), Line(10.0, 14..19, "#4E7BA8", "#8FB8E0", .9f), Line(10.5, 10..13, "#1D5C96", "#A9D0F5", 1.4f), Line(11.0, 1..1, "#A81E80", "#F08AD0", 1.3f, floatArrayOf(6.5f, 4f)), Line(12.0, 2..2, "#147A4B", "#5BC892", 1.2f, floatArrayOf(1.2f, 2.4f)), Line(12.0, 3..3, "#0B1626", "#E6EDF5", 1.2f, floatArrayOf(1.2f, 2.4f)),
+        Line(11.5, 5..5, "#A81E80", "#F08AD0", 1f, floatArrayOf(2f, 2f, 6f, 2f)), Line(11.5, 8..8, "#A81E80", "#F08AD0", 1f, floatArrayOf(2f, 2f, 6f, 2f)), Line(12.0, 6..6, "#5A6778", "#B6C3D4", 1.2f, floatArrayOf(7f, 5f)), Line(11.0, 7..7, "#0B1626", "#E6EDF5", 1.2f, floatArrayOf(7f, 3.6f)))
+    private val lineOf = IntArray(100) { k -> lines.indexOfFirst { k in it.kinds } }; private val dash = lines.map { l -> l.dash?.let { a -> DashPathEffect(FloatArray(a.size) { a[it] * d }, 0f) } }; private var linesFor = ""
+    /** Depth lines and areas. */
+    private fun drawLines(g: Canvas, dark: Boolean) {
+        val k = "$cx $cy $zoom $width $height"; val s = world; val ox = width / 2.0 - cx * s; val oy = height / 2.0 - cy * s; val m = 20.0 * d
+        if (k != linesFor) { linesFor = k; for (l in lines) { l.n = 0; l.p.rewind() }
+            if (zoom >= lines[0].from) for (q in if (zoom < 10) geo.linesFar else geo.lines) {
+                val l = lines.getOrNull(lineOf[q.kind.coerceAtMost(99)]) ?: continue; if (zoom < l.from || q.x1 * s + ox < -m || q.x0 * s + ox > width + m || q.y1 * s + oy < -m || q.y0 * s + oy > height + m) continue
+                var x0 = q.p[0] * s + ox; var y0 = q.p[1] * s + oy; val last = q.p.size / 2 - 1; var open = false
+                for (i in 1..last) { val x = q.p[2 * i] * s + ox; val y = q.p[2 * i + 1] * s + oy; if (i < last && abs(x - x0) + abs(y - y0) < 3) continue
+                    if (max(x, x0) > -m && min(x, x0) < width + m && max(y, y0) > -m && min(y, y0) < height + m) {
+                        if (l.dash != null) { if (!open) l.p.moveTo(x0.toFloat(), y0.toFloat()); l.p.lineTo(x.toFloat(), y.toFloat()); open = true }
+                        else { if (l.n + 4 > l.r.size) l.r = l.r.copyOf(l.r.size * 2); l.r[l.n++] = x0.toFloat(); l.r[l.n++] = y0.toFloat(); l.r[l.n++] = x.toFloat(); l.r[l.n++] = y.toFloat() }
+                    } else open = false
+                    x0 = x; y0 = y }
+            } }
+        lines.forEachIndexed { i, l -> road.color = Color.parseColor(if (dark) l.dark else l.light); road.alpha = 204; road.strokeWidth = l.width * d; if (l.n > 0) g.drawLines(l.r, 0, l.n, road); if (!l.p.isEmpty) { road.pathEffect = dash[i]; road.strokeCap = Paint.Cap.BUTT; g.drawPath(l.p, road); road.pathEffect = null; road.strokeCap = Paint.Cap.ROUND } }
+        road.alpha = 255
+    }
+    private class Late(val m: Sign, val x: Float, val y: Float, val words: Boolean)
+    private val later = setOf("bed", "kelp", "landmark", "name", "rockunder"); private val tall = setOf("red", "green", "rg", "gr", "safe", "yellow", "white", "danger", "sign", "redday", "greenday")
+    /** Buoys, lights, rocks and wrecks, from the zoom build_chart.py gave each. What matters comes before the arrows; the rest is handed back and takes the room that's left. */
+    private fun drawSigns(g: Canvas, c: Chart): List<Late> {
+        val show = marks && base != "chart"; if (!marks && base != "chart") return emptyList(); val out = ArrayList<Late>(); val s = world; val m = 20 * d
+        for (q in c.signs) {
+            if (q.zoom > zoom) break; val x = ((q.x - cx) * s + width / 2.0).toFloat(); if (x < -m || x > width + m) continue; val y = ((q.y - cy) * s + height / 2.0).toFloat(); if (y < -m || y > height + m) continue
+            if (q.icon != "name") hits += Hit(x, if (q.icon in tall) y - 5 * d else y, Spot(q.title, q.lat, q.lon, null, q)); if (!show) continue
+            if (q.icon in later) { out += Late(q, x, y, false); continue }
+            symbol(g, c, q, x, y); taken += RectF(x - 8 * d, y - 11 * d, x + 8 * d, y + 8 * d); if (q.label.isNotEmpty() && (zoom >= 12.5 || q.icon == "light" && zoom >= 10.5)) out += Late(q, x, y, true)
+        }
+        return out
+    }
+    private fun symbol(g: Canvas, c: Chart, q: Sign, x: Float, y: Float) = c.picture(q.icon, q.lit, d).let { g.drawBitmap(it, x - it.width / 2f, y - it.height / 2f, null) }
+    private val slanted = Typeface.create("sans-serif-medium", Typeface.ITALIC)
+    private fun edged(g: Canvas, t: String, x: Float, y: Float, size: Float, colour: Int) { text.textSize = size * d; text.textAlign = Paint.Align.CENTER; val b = y - (text.ascent() + text.descent()) / 2; text.style = Paint.Style.STROKE; text.strokeWidth = 3 * d; text.strokeJoin = Paint.Join.ROUND; text.color = 0xD0FFFFFF.toInt(); g.drawText(t, x, b, text); text.style = Paint.Style.FILL; text.color = colour; g.drawText(t, x, b, text) }
+    private fun drawLate(g: Canvas, c: Chart, all: List<Late>) {
+        if (!marks || base == "chart") return; val normal = text.typeface; val s = world
+        for (l in all) { val q = l.m; val x = l.x; val y = l.y
+            if (l.words) { text.textSize = 11 * d; val w = text.measureText(q.label) + 4 * d; if (room(x + 10 * d, y - 14 * d, w, 14 * d)) write(g, q.label, x + 12 * d, y - 7 * d, 11f, Paint.Align.LEFT) else if (room(x - 10 * d - w, y - 14 * d, w, 14 * d)) write(g, q.label, x - 12 * d, y - 7 * d, 11f, Paint.Align.RIGHT) }
+            else if (q.icon == "name" || q.icon == "bed") { val t = q.label.ifEmpty { q.name }; val size = if (q.icon == "bed") 10f else 12f; text.typeface = slanted; text.textSize = size * d; val w = text.measureText(t) + 6 * d; if (room(x - w / 2, y - 8 * d, w, 16 * d)) edged(g, t, x, y, size, if (q.icon == "bed") 0xFF6A4A1E.toInt() else 0xFF274B70.toInt()); text.typeface = normal }
+            else if (room(x - 7 * d, y - 7 * d, 14 * d, 14 * d)) symbol(g, c, q, x, y) }
+        for (i in 0 until c.n) {   // feet above, metres below
+            if (c.zoom[i] > zoom) break; val x = ((c.x[i] - cx) * s + width / 2.0).toFloat(); if (x < 0 || x > width) continue; val y = ((c.y[i] - cy) * s + height / 2.0).toFloat(); if (y < 0 || y > height || !room(x - 17 * d, y - 13 * d, 34 * d, 26 * d)) continue
+            val m = c.metres[i].toDouble(); val colour = if (m < 5.5) 0xFF0F4C86.toInt() else 0xFF2F4A66.toInt(); edged(g, "${r(m / METRE)} ft", x, y - 5.5f * d, 11f, colour); edged(g, "${r(m, if (abs(m) < 20) 1 else 0)} m", x, y + 6 * d, 10f, colour)
+        }
     }
     private val zone = Path(); private val dotted = DashPathEffect(floatArrayOf(1.5f * d, 4 * d), 0f); private val dashed = DashPathEffect(floatArrayOf(6 * d, 4 * d), 0f); private val bounds = DashPathEffect(floatArrayOf(9 * d, 5 * d), 0f)
     /** Shipping lanes and restricted areas in the magenta of nautical charts. Hatched: only with permission. Dashed: may be closed. Dotted: passing is fine. Same in app.js. */
@@ -294,7 +347,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     }
     private fun tap(x: Float, y: Float) {
         if (zoom < FAR && x > sx(W) - 12 * d && x < sx(E) + 12 * d && y > sy(N) - 24 * d && y < sy(S) + 12 * d) return fit()   // from far away the area is a button
-        val h = hits.minByOrNull { hypot(it.x - x, it.y - y) }?.takeIf { hypot(it.x - x, it.y - y) < 26 * d }; if (h != null) return if (h.leg >= 0) onLeg(h.leg) else onTap(h.s)
+        val h = hits.filter { hypot(it.x - x, it.y - y) < (if (it.s.mark == null) 26 else 18) * d && !(routing && it.s.mark != null) }.minByOrNull { hypot(it.x - x, it.y - y) }; if (h != null) return if (h.leg >= 0) onLeg(h.leg) else onTap(h.s)
         val lat = latOf(cy + (y - height / 2.0) / world); val lon = lonOf(cx + (x - width / 2.0) / world); onTap(Spot(spotName(lat, lon), lat, lon))
     }
 }

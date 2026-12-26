@@ -1,4 +1,4 @@
-import test from "node:test"; import assert from "node:assert/strict"; import * as C from "../server/static/core.js";
+import test from "node:test"; import assert from "node:assert/strict"; import * as C from "../server/static/core.js"; import { readFileSync } from "node:fs";
 const calm = { wind: 12, gust: 15, wave: 3, wper: 12, vis: 10 };
 test("rating", () => {
   assert.equal(C.rate(calm, []).level, 1);
@@ -99,4 +99,19 @@ test("what navigation says", () => {
 test("the line of where the boat has been", () => {
   const a = [33, -119, 1000], p = (m) => ({ lat: 33 + m / 111120, lon: -119 }); assert.equal(C.moved(null, p(0)), true); assert.equal(C.moved(a, p(10)), false); assert.equal(C.moved(a, p(30)), true); assert.equal(C.moved(a, p(30), 40), false); assert.equal(C.moved(a, p(900), 80), false);
   assert.equal(C.joined(a, [33.1, -119, 1500]), true); assert.equal(C.joined(a, [33.1, -119, 9000]), false); assert.equal(C.joined(a, [33.001, -119, 9000]), true);
+});
+
+test("sea chart: rocks close to the way, and the one ahead", () => {
+  const rock = (lat, lon) => ({ lat, lon, text: ["Rock: dry at low tide."] }), a = { lat: 33, lon: -118 }, b = { lat: 33.2, lon: -118 };
+  const list = [rock(33.05, -118.001), rock(33.051, -118.0005), rock(33.1, -117.9), rock(33.15, -117.9985)], d = C.dangers([a, b], list);
+  assert.equal(d.length, 2); assert.equal(d[0].m, list[1]); assert.equal(d[0].right, false); assert.equal(d[1].right, true); assert.ok(Math.abs(d[1].nm - 9) < 0.02 && Math.abs(d[1].off - 0.0755) < 0.002);
+  assert.equal(C.ahead({ lat: 33.046, lon: -118.001 }, 0, list).m, list[0]); assert.equal(C.ahead({ lat: 33.046, lon: -118.001 }, 180, list), null); assert.equal(C.ahead({ lat: 33.046, lon: -118.001 }, null, list), null);
+  assert.match(C.advice({ steer: 0, off: 0, turn: null }, 5, 0, [], { m: list[0], nm: 0.2 })[0], /careful, rock 1220 ft · 370 m ahead/);
+});
+test("the chart files are whole", () => {
+  const dir = new URL("../server/static/", import.meta.url), j = JSON.parse(readFileSync(new URL("marks.json", dir))), s = readFileSync(new URL("soundings.bin", dir)), c = new C.Chart(j, s.buffer.slice(s.byteOffset, s.byteOffset + s.length));
+  assert.ok(c.marks.length > 8000 && c.soundings.length > 40000 && c.dangers.length > 2000);
+  for (const m of c.marks) assert.ok(c.icons[m.icon] && m.text?.length === 2 && m.lat > 32.2 && m.lat < 34.8 && m.lon > -121.1 && m.lon < -116.9);
+  for (let i = 1; i < c.marks.length; i++) assert.ok(c.marks[i].z >= c.marks[i - 1].z);
+  assert.ok(c.marks.some((m) => m.icon === "safe" && m.name.startsWith("Newport Harbor") && m.label.includes("Mo(A)W 8s")));
 });
