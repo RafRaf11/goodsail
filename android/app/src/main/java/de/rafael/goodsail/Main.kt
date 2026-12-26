@@ -47,7 +47,7 @@ class MainActivity : Activity() {
     private lateinit var ageText: TextView; private lateinit var place: TextView; private lateinit var badge: TextView; private lateinit var why: TextView; private lateinit var whenText: TextView
     private lateinit var update: View; private lateinit var ring: Turning; private lateinit var notice: Notice; private var asked = false; private var turn: android.animation.ObjectAnimator? = null; private lateinit var star: android.widget.ImageButton; private lateinit var close: View; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton; private lateinit var go: android.widget.Button
     private lateinit var root: FrameLayout; private lateinit var foot: View; private lateinit var controls: LinearLayout
-    private var hours = emptyList<Slot>(); private var wide = false; private var bars = Rect(); private var fitted = false
+    private var hours = emptyList<Slot>(); private var wide = false; private var tall = false; private var bars = Rect(); private var fitted = false
     private val main = Handler(Looper.getMainLooper()); private var playing = false
     private val limits get() = Prefs.limits(this)
 
@@ -61,7 +61,7 @@ class MainActivity : Activity() {
     private fun begin() {
         begun = true; geo = Store.geo(this); Trail.load(this); if (Nav.on) { routing = true; watching = true }
         if (spot == null || intent.getBooleanExtra("home", false)) spot = Prefs.home(this) ?: PLACES.first { it.name == "Marina del Rey" }
-        wide = resources.configuration.screenWidthDp >= 680; if (wide) open = true
+        resources.configuration.run { wide = screenWidthDp >= 680 && screenWidthDp > screenHeightDp; tall = !wide && screenWidthDp >= 600 }; if (wide || tall) open = true   // wide: panel at the side; tall (a tablet held upright): map above, panel below; phone: panel slides over the map
         build(); Alerts.plan(this)
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (begun && i.getBooleanExtra("home", false)) Prefs.home(this)?.let { spot = it; all() } }
@@ -139,11 +139,11 @@ class MainActivity : Activity() {
     private fun credits() { credit.text = " · NOAA · © OpenStreetMap" + when (sea.base) { "chart" -> " · not for navigation"; "photo" -> " · Esri, Maxar, Earthstar Geographics"; else -> "" } }
     private fun View.edges(l: Int = -1, t: Int = -1, r: Int = -1, b: Int = -1) { val p = layoutParams as FrameLayout.LayoutParams; val o = listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin); if (l >= 0) p.leftMargin = l; if (t >= 0) p.topMargin = t; if (r >= 0) p.rightMargin = r; if (b >= 0) p.bottomMargin = b; if (o != listOf(p.leftMargin, p.topMargin, p.rightMargin, p.bottomMargin)) layoutParams = p }
     private fun View.high(h: Int) { if (layoutParams.height != h) { layoutParams.height = h; requestLayout() } }
-    private fun openHeight() = max(0, root.height - bars.top - dp(8) - top.height - dp(if (wide) 16 else 18) - bars.bottom)
+    private fun openHeight() = max(0, (if (tall) (root.height * .44).toInt() else root.height - bars.top - dp(8)) - top.height - dp(if (wide) 16 else 18) - bars.bottom)
     /** Puts everything between the system bars and next to the panel. */
     private fun place() {
         if (root.height == 0 || top.height == 0 || head.height == 0) return
-        val g = dp(8); val low = (if (wide) 0 else dp(18) + top.height) + bars.bottom; val side = if (wide) dp(380) + bars.left + g else bars.left; val bottom = if (wide) bars.bottom else low
+        val g = dp(8); val low = (if (wide) 0 else dp(18) + top.height + if (tall && open) openHeight() else 0) + bars.bottom; val side = if (wide) dp(380) + bars.left + g else bars.left; val bottom = if (wide) bars.bottom else low
         controls.edges(side + g, bars.top + g); legend.edges(side + g, bars.top + g + controls.height + dp(4)); notice.edges(side + g, bars.top + g + controls.height + legend.height + dp(12)); head.edges(t = bars.top + g, r = bars.right + g)
         panel.edges(if (wide) bars.left + g else 0); panel.setPadding(0, if (wide) dp(8) else 0, 0, bars.bottom)
         foot.edges(side + g, b = bottom + dp(6)); here.edges(r = bars.right + g, b = bottom + g); nowButton.edges(r = bars.right + g + dp(54), b = bottom + g)
@@ -198,7 +198,7 @@ class MainActivity : Activity() {
     private fun title(s: String) = tv(s, 16f, true).apply { setPadding(0, dp(14), 0, dp(8)) }
     private fun note(s: String, c: Int = Palette.mute) = tv(s, 13.5f, false, c).apply { setPadding(0, dp(4), 0, dp(4)) }
     private fun card(t: String, x: Two, extra: String = "") = column(tv(t, 13f, false, Palette.mute), tv(x.a, 20f, true), tv(x.b, 15f), tv(extra, 12.5f, false, Palette.mute)).apply { background = round(Palette.card, 14); setPadding(dp(12), dp(10), dp(12), dp(10)) }
-    private fun grid(k: List<View>) { val n = 2; for (i in k.indices step n) rest.addView(LinearLayout(this).apply { isBaselineAligned = false; for (j in 0 until n) addView(k.getOrNull(i + j) ?: View(context), LinearLayout.LayoutParams(0, -1, 1f).apply { if (j > 0) marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }) }
+    private fun grid(k: List<View>, box: LinearLayout = rest) { val n = if (tall) 4 else 2; for (i in k.indices step n) box.addView(LinearLayout(this).apply { isBaselineAligned = false; for (j in 0 until n) addView(k.getOrNull(i + j) ?: View(context), LinearLayout.LayoutParams(0, -1, 1f).apply { if (j > 0) marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }) }
     private fun from(d: Double?, w: String = "from") = if (d == null) "" else "$w ${sector(d)} (${d.roundToInt()}°)"
     private fun rule(a: Area, at: String?, ships: String?): View = column(*listOfNotNull(tv(a.name, 16f, true), at?.let { tv(it, 14f) }, tv(listOfNotNull(ships, a.text).joinToString(" "), 14f).apply { setPadding(0, dp(3), 0, 0) }, a.rule.takeIf { it.isNotEmpty() }?.let { tv(it, 12.5f, false, Palette.mute) }).toTypedArray()).apply {
         val side = if (a.kind in ASK) Palette.amber else 0xFFA81E80.toInt(); background = android.graphics.drawable.LayerDrawable(arrayOf(round(side, 14), round(Palette.card, 14))).apply { setLayerInset(1, dp(5), 0, 0, 0) }; setPadding(dp(16), dp(10), dp(12), dp(10)); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
@@ -262,7 +262,7 @@ class MainActivity : Activity() {
     }
     private fun ask(k: String) {
         val home = Prefs.home(this); val all = listOf("Tap on the map…" to null) + listOfNotNull(home?.let { "Home spot: ${it.name}" to it }, sea.me?.let { "My position" to it }) + PLACES.map { it.name to it }
-        AlertDialog.Builder(this).setTitle(if (k == "from") "Start (A)" else "Destination (B)").setItems(all.map { it.first }.toTypedArray()) { _, i -> all[i].second?.let { end(k, it) } ?: run { pick = k; slide(false); moment() } }.show()
+        AlertDialog.Builder(this).setTitle(if (k == "from") "Start (A)" else "Destination (B)").setItems(all.map { it.first }.toTypedArray()) { _, i -> all[i].second?.let { end(k, it) } ?: run { pick = k; if (!tall) slide(false); moment() } }.show()
     }
     private fun routeDetails() {
         if (news != null && rest.findFocus() is android.widget.EditText) return fillNews()   // someone is typing the speed
@@ -276,10 +276,9 @@ class MainActivity : Activity() {
         val box = news ?: return; box.removeAllViews(); val v = trip ?: return; val p = plan ?: return
         fun day(t: Long) = "${dayText(t)}, ${clock(t)}"
         fun two(x: Double?, f: (Double) -> Two) = x?.let(f) ?: Two("no data", "")
-        fun pair(a: View, b: View) = box.addView(LinearLayout(this).apply { isBaselineAligned = false; addView(a, LinearLayout.LayoutParams(0, -1, 1f)); addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         fun leave(t: Long, s: String) = box.addView(row(tv(s, 15f).grow(), btn("Leave ${clock(t)}") { setTime(t) }))
-        box.addView(title("Leaving ${day(time)}")); pair(card("Arrival", Two(weekday(v.arrive, time), "${lasts(v.legs.last().s.h)} under way"), dayText(v.arrive)), card("Distance", Both.far(p.nm), "round land, shallow water and closed areas"))
-        pair(card("Strongest wind", two(v.wind, Both::speed), v.gust?.let { "gusts ${Both.speed(it)}" } ?: ""), card("Highest waves", two(v.wave, Both::height)))
+        box.addView(title("Leaving ${day(time)}")); grid(listOf(card("Arrival", Two(weekday(v.arrive, time), "${lasts(v.legs.last().s.h)} under way"), dayText(v.arrive)), card("Distance", Both.far(p.nm), "round land, shallow water and closed areas"),
+            card("Strongest wind", two(v.wind, Both::speed), v.gust?.let { "gusts ${Both.speed(it)}" } ?: ""), card("Highest waves", two(v.wave, Both::height))), box)
         if (v.ahead > 0) box.addView(note("The wind comes from ahead in ${v.ahead} of ${v.legs.size} hours. Tacking takes longer than shown here."))
         if (p.danger.passes.isNotEmpty()) {
             fun at(nm: Double) = weekday(time + (nm / speed * HOUR).toLong(), time)
@@ -289,11 +288,12 @@ class MainActivity : Activity() {
         for (w in good.take(6)) leave(w.first, "${dayText(w.first)}: ${clock(w.first)}" + if (w.last - w.first > HOUR) " to ${clock(w.last - HOUR)}" else "")
         if (good.isNotEmpty()) box.addView(note("Good all the way and in daylight, for departures on the hour.")) else { box.addView(note("No departure in this forecast is good all the way in daylight.")); if (b.level != BAD && b.t != time) leave(b.t, "Best one: ${day(b.t)} (${WORDS[b.level].lowercase()})") }
         box.addView(title("Under way"))
-        v.legs.forEachIndexed { i, l ->
+        val rows = v.legs.mapIndexed { i, l ->
             val info = column(tv(l.v.wind?.let { "Wind ${Both.speed(it)}${l.v.wdir?.let { d -> " from ${sector(d)}" } ?: ""}" } ?: "No wind forecast", 15f), tv(listOfNotNull(pointOfSail(l.angle).ifEmpty { null }, l.v.gust?.let { "gusts ${Both.speed(it)}" }).joinToString(", "), 13f, false, Palette.mute),
                 tv(listOfNotNull(l.v.wave?.let { "waves ${Both.height(it)}" } ?: "no wave forecast", if (l.day) null else "dark").joinToString(", "), 13f, false, Palette.mute), tv(if (i == v.legs.size - 1) "Arrival" else if (i == 0) "Departure" else "after ${Both.far(l.s.nm)}", 13f, false, Palette.mute))
-            box.addView(row(tv(weekday(l.t, time), 15f, true).apply { width = dp(58) }, tv(MARKS[l.level], 18f, true, levelColour(l.level)).apply { width = dp(28); gravity = Gravity.CENTER }, info.grow()).apply { background = pressable(if (i == leg) Palette.cardHi else Palette.card, 12); setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true; isFocusable = true; contentDescription = "${weekday(l.t, time)}: ${WORDS[l.level]}, show on the map"; setOnClickListener { if (!wide) slide(false); under(i) } }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            row(tv(weekday(l.t, time), 15f, true).apply { width = dp(58) }, tv(MARKS[l.level], 18f, true, levelColour(l.level)).apply { width = dp(28); gravity = Gravity.CENTER }, info.grow()).apply { background = pressable(if (i == leg) Palette.cardHi else Palette.card, 12); setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true; isFocusable = true; contentDescription = "${weekday(l.t, time)}: ${WORDS[l.level]}, show on the map"; setOnClickListener { if (!tall) slide(false); under(i) } }
         }
+        for (two in rows.chunked(if (tall) 2 else 1)) box.addView(LinearLayout(this).apply { isBaselineAligned = false; for (j in 0 until if (tall) 2 else 1) addView(two.getOrNull(j) ?: View(context), LinearLayout.LayoutParams(0, -1, 1f).apply { if (j > 0) marginStart = dp(8) }) }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         box.addView(note("For planning only, not for navigation. The way is a rough one: round land, shallow water and closed areas, and across shipping lanes the short way. It keeps away from charted rocks and wrecks where it can, but it doesn't follow buoys and doesn't know other boats or closures announced by radio. Your boat speed is taken as constant, without current. All times are Pacific time."))
     }
 
@@ -377,6 +377,6 @@ class MainActivity : Activity() {
     private fun live(on: Boolean) { if (!on) return hide(); Store.listeners += changed; Store.progress = { updating() }; Nav.ended = ended; sea.lanes = Prefs.on(this, "lanes"); sea.marks = Prefs.on(this, "marks"); sea.trail = Prefs.on(this, "trail"); if (Nav.on) Nav.fix?.let { sea.me = Spot("My position", it.p.lat, it.p.lon) }; all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
     override fun onStop() { super.onStop(); started = false; if (begun) live(false) }
     private fun hide() { play(false); Store.listeners -= changed; Store.progress = null; turn?.cancel(); turn = null; update.rotation = 0f; Nav.ended = null; main.removeCallbacks(minute); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net); getSystemService(LocationManager::class.java).removeUpdates(listener); turning(false) }
-    @Deprecated("") override fun onBackPressed() { if (begun && open && !wide) slide(false) else if (Nav.on) moveTaskToBack(true) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
+    @Deprecated("") override fun onBackPressed() { if (begun && open && !wide && !tall) slide(false) else if (Nav.on) moveTaskToBack(true) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
     private fun settings() = startActivity(Intent(this, SettingsActivity::class.java))
 }
