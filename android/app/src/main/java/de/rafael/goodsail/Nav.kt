@@ -85,8 +85,8 @@ class Sailing : Service() {
         val g = Nav.guide(); val now = System.currentTimeMillis()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val end = PendingIntent.getService(this, 1, Intent(this, Sailing::class.java).setAction(END), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, "nav").setSmallIcon(R.drawable.ic_sail).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open).setContentTitle(if (g == null) "To ${Nav.goal}" else if (g.arrived) "Arrived: ${Nav.goal}" else "Steer ${degrees(g.steer)} ${sector(g.steer)}")
-            .setContentText(if (g == null) "Looking for your position…" else if (g.arrived) "The red line goes on until you end it" else "${Both.far(g.left)}, arrive ${clock(now + (g.left / Nav.pace * HOUR).toLong())}").addAction(Notification.Action.Builder(null, "End navigation", end).build())
+        return Notification.Builder(this, "nav").setSmallIcon(R.drawable.ic_sail).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open).setContentTitle(if (g == null) tr("To ${Nav.goal}", "Ziel: ${Nav.goal}") else if (g.arrived) tr("Arrived: ${Nav.goal}", "Angekommen: ${Nav.goal}") else tr("Steer ${degrees(g.steer)} ${sector(g.steer)}", "Steuere ${degrees(g.steer)} ${sector(g.steer)}"))
+            .setContentText(if (g == null) tr("Looking for your position…", "Suche deine Position…") else if (g.arrived) tr("The red line goes on until you end it", "Die rote Linie läuft weiter, bis du sie beendest") else tr("${Both.far(g.left)}, arrive ${clock(now + (g.left / Nav.pace * HOUR).toLong())}", "${Both.far(g.left)}, an ${clock(now + (g.left / Nav.pace * HOUR).toLong())}")).addAction(Notification.Action.Builder(null, tr("End navigation", "Navigation beenden"), end).build())
             .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }.build()
     }
     private companion object { const val ID = 7; const val END = "end" }

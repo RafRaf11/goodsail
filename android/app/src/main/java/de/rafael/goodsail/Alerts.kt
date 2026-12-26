@@ -42,19 +42,19 @@ object Alerts {
         if (Prefs.on(c, "tell_warnings")) {
             // A renewed warning gets a new id: only the kind and its end count.
             val all = Store.warningsAt(c, home).filter { it.to > now }.associateBy { "${it.event}|${it.to}" }; val (new, keep) = fresh(all.keys, told("told_warnings"))
-            for (k in new) all.getValue(k).let { show(c, "warnings", k.hashCode(), "${it.event}: ${home.name}", "${dayText(it.from)} ${clock(it.from)} to ${dayText(it.to)} ${clock(it.to)}", it.text) }
+            for (k in new) all.getValue(k).let { show(c, "warnings", k.hashCode(), "${eventName(it.event)}: ${home.name}", "${dayText(it.from)} ${clock(it.from)} ${tr("to", "bis")} ${dayText(it.to)} ${clock(it.to)}", it.text) }
             Prefs.set(c, "told_warnings", keep.joinToString("\n"))
         }
         if (Prefs.on(c, "tell_good")) {
             // One message per day of sailing, even when the hours shift a little.
-            val all = windows(Store.hours(c, home, l)).groupBy { dayText(it.first) }; val (new, _) = fresh(all.keys, told("told_good"))
-            if (new.isNotEmpty()) { val lines = new.map { d -> "$d, " + all.getValue(d).joinToString(" and ") { "${clock(it.first)} to ${clock(it.last)}" } }; show(c, "good", 1, "Good to sail: ${home.name}", lines[0], lines.joinToString("\n")) }
+            val all = windows(Store.hours(c, home, l)).groupBy { dayKey(it.first) }; val (new, _) = fresh(all.keys, told("told_good"))
+            if (new.isNotEmpty()) { val lines = new.map { d -> all.getValue(d).let { w -> "${dayText(w[0].first)}, " + w.joinToString(tr(" and ", " und ")) { "${clock(it.first)} ${tr("to", "bis")} ${clock(it.last)}" } } }; show(c, "good", 1, tr("Good to sail: ${home.name}", "Gut zum Segeln: ${home.name}"), lines[0], lines.joinToString("\n")) }
             Prefs.set(c, "told_good", (told("told_good") + all.keys).toList().takeLast(10).joinToString("\n"))
         }
     }
     private fun show(c: Context, channel: String, id: Int, title: String, line: String, long: String) {
         val m = c.getSystemService(NotificationManager::class.java)
-        m.createNotificationChannel(NotificationChannel("warnings", "Official warnings", NotificationManager.IMPORTANCE_HIGH)); m.createNotificationChannel(NotificationChannel("good", "Good sailing windows", NotificationManager.IMPORTANCE_DEFAULT))
+        m.createNotificationChannel(NotificationChannel("warnings", tr("Official warnings", "Amtliche Warnungen"), NotificationManager.IMPORTANCE_HIGH)); m.createNotificationChannel(NotificationChannel("good", tr("Good sailing windows", "Gute Zeiten zum Segeln"), NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java).putExtra("home", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         m.notify(channel, id, Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_sail).setContentTitle(title).setContentText(line).setStyle(Notification.BigTextStyle().bigText(if (channel == "good") long else "$line\n\n$long")).setContentIntent(open).setAutoCancel(true).build())
     }

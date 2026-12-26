@@ -13,7 +13,7 @@ import kotlin.math.*
 
 /** What the sea chart shows: buoys, lights, rocks, wrecks, soundings. Made by tools/build_chart.py, same rules as in core.js. */
 class Sign(val zoom: Double, val lat: Double, val lon: Double, icon: String, val name: String, val label: String, val texts: List<String>, val hit: Boolean) {
-    val icon = icon.removeSuffix("*"); val lit = icon.endsWith("*"); val x = mx(lon); val y = my(lat); val text get() = texts[0]
+    val icon = icon.removeSuffix("*"); val lit = icon.endsWith("*"); val x = mx(lon); val y = my(lat); val text get() = if (Lang.german) texts[1].ifEmpty { texts[0] } else texts[0]
     val title get() = name.ifEmpty { text.split(':', '.', ',')[0] }
 }
 class Chart(json: String, b: ByteArray) {
@@ -46,7 +46,7 @@ class Chart(json: String, b: ByteArray) {
     }
 }
 /** The symbols of the map with their meaning. */
-val KEY = listOf("red" to "Keep on your right coming in", "green" to "Keep on your left coming in", "safe" to "Safe water, harbour approach", "yellow" to "Special mark", "white" to "Warning or rule", "redday" to "Red beacon", "greenday" to "Green beacon", "light" to "Lighthouse", "lamp" to "Light", "rock" to "Rock", "rockunder" to "Rock under water", "wreck" to "Wreck", "obstruction" to "Obstruction", "pile" to "Pile", "mooring" to "Mooring buoy", "anchor" to "Anchorage", "kelp" to "Kelp", "bridge" to "Bridge or power line")
+val KEY get() = listOf("red" to tr("Keep on your right coming in", "Einlaufend rechts lassen"), "green" to tr("Keep on your left coming in", "Einlaufend links lassen"), "safe" to tr("Safe water, harbour approach", "Sicheres Wasser, Ansteuerung"), "yellow" to tr("Special mark", "Sonderzeichen"), "white" to tr("Warning or rule", "Warnung oder Vorschrift"), "redday" to tr("Red beacon", "Rote Bake"), "greenday" to tr("Green beacon", "Grüne Bake"), "light" to tr("Lighthouse", "Leuchtturm"), "lamp" to tr("Light", "Leuchtfeuer"), "rock" to tr("Rock", "Felsen"), "rockunder" to tr("Rock under water", "Felsen unter Wasser"), "wreck" to tr("Wreck", "Wrack"), "obstruction" to tr("Obstruction", "Hindernis"), "pile" to tr("Pile", "Pfahl"), "mooring" to tr("Mooring buoy", "Festmachertonne"), "anchor" to tr("Anchorage", "Ankerplatz"), "kelp" to tr("Kelp", "Seetang"), "bridge" to tr("Bridge or power line", "Brücke oder Stromleitung"))
 
 private const val CLOSE = .1   // nm: closer than this to the way, a rock is worth a word
 class Rock(val sign: Sign, val nm: Double, val off: Double, val right: Boolean)

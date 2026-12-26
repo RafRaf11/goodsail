@@ -115,4 +115,26 @@ class ShotsTest {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(80); val m = a.get(); val root = m.window.decorView
         find(root, "Update the forecast")!!.performClick(); settle(4); shot(m, "u1"); settle(60); find(root, "Update the forecast")!!.performClick(); settle(20); shot(m, "u2"); s.stop(0); settle(80); find(root, "Update the forecast")!!.performClick(); settle(20); shot(m, "u3")
     }
+    /** The same in German: panel, route, navigation, settings. */
+    private fun german(theme: String, big: Boolean) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", if (theme == "de-dark") "dark" else "light"); Prefs.home(c, PLACES[3]); Prefs.spot(c, "from", PLACES[3]); Prefs.spot(c, "to", PLACES[12]); Sea.zoom = 0.0; Lang.choose(c, "de")
+        try {
+            shadowOf(c as android.app.Application).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS); val gps = shadowOf(c.getSystemService(android.location.LocationManager::class.java)); gps.setProviderEnabled("gps", true)
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView; shot(m, "$theme-1map")
+            fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+            fun tap(d: String) { (find(root, d) ?: error("no $d in ${texts(root)}")).performClick(); settle(20) }; fun fold() { if (!big) tap("Mehr oder weniger zeigen") }; fun says(n: String) = println("$theme $n: ${texts(root).filter { it.length > 3 }}")
+            fold(); shot(m, "$theme-2open"); says("spot"); scroll(root)!!.scrollTo(0, 900); settle(4); shot(m, "$theme-3more"); tap("Route von hier"); if (find(root, "Bootstempo") == null) fold(); shot(m, "$theme-4route"); says("route"); scroll(root)!!.scrollTo(0, 1200); settle(4); shot(m, "$theme-5legs")
+            tap("Navigation starten"); var t = System.currentTimeMillis() - 100_000; var lat = 33.956; var lon = -118.472; for (i in 0 until 40) { lat -= .0011; lon -= .0012; t += 2100; gps.simulateLocation(android.location.Location("gps").apply { latitude = lat; longitude = lon; speed = 2.7f; bearing = 214f; accuracy = 6f; time = t; elapsedRealtimeNanos = t * 1_000_000 }); shadowOf(Looper.getMainLooper()).idle() }; settle(6)
+            Robolectric.buildService(Sailing::class.java).create().startCommand(0, 1); shadowOf(c.getSystemService(android.app.NotificationManager::class.java)).allNotifications.first().let { println("notification: ${it.extras.getCharSequence("android.title")} | ${it.extras.getCharSequence("android.text")}") }
+            fold(); shot(m, "$theme-6nav"); says("nav"); Nav.end(c); settle(10); tap("Route schließen"); a.pause().stop()
+            // Another language or look chosen in the settings: the map is drawn anew when it comes back.
+            Lang.choose(c, "en"); a.restart().start().resume(); settle(20); println("$theme english: ${texts(a.get().window.decorView).filter { it.length > 3 }.take(8)}"); a.pause().stop().destroy(); Lang.choose(c, "de")
+            val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); shot(q.get(), "$theme-7settings"); for (i in 1..3) { scroll(q.get().window.decorView)!!.scrollTo(0, i * if (big) 1000 else 1900); settle(4); shot(q.get(), "$theme-7settings$i") }; q.pause().stop().destroy()
+        } finally { Lang.choose(c, ""); s.stop(0) }
+    }
+    @Test fun germanDark() = german("de-dark", false)
+    @Test fun germanLight() = german("de-light", false)
+    @Test @Config(sdk = [36], qualifiers = "sw711dp-w711dp-h1138dp-port-xhdpi") fun germanTall() = german("de-tall", true)
+    @Test @Config(sdk = [36], qualifiers = "sw711dp-w1138dp-h711dp-land-xhdpi") fun germanWide() = german("de-wide", true)
 }

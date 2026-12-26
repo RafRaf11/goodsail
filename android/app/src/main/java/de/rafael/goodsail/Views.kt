@@ -8,7 +8,7 @@ import android.widget.SeekBar
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-val WORDS = listOf("No rating", "Good to sail", "Caution", "Bad")
+val WORDS get() = listOf(tr("No rating", "Keine Bewertung"), tr("Good to sail", "Gut zum Segeln"), tr("Caution", "Vorsicht"), tr("Bad", "Schlecht"))
 fun levelColour(l: Int) = when (l) { GOOD -> if (Palette.dark) 0xFF62D394.toInt() else 0xFF147A4B.toInt(); CARE -> Palette.amber; BAD -> Palette.red; else -> Palette.mute }
 
 /** The hours as a slider: the worse, the taller and the redder. */
@@ -31,7 +31,7 @@ class Strip(c: Context) : SeekBar(c) {
 /** Colours and what they stand for, in both units. Each number stands at the left end of its colour. */
 @SuppressLint("ViewConstructor")
 class Legend(c: Context) : View(c) {
-    var scale = SCALES.getValue("wind"); set(v) { field = v; contentDescription = "Colours in ${v.a} and ${v.b}"; invalidate() }
+    var scale = SCALES.getValue("wind"); set(v) { field = v; contentDescription = tr("Colours in ${v.a} and ${v.b}", "Farben in ${v.a} und ${v.b}"); invalidate() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val d = resources.displayMetrics.density
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (34 * d).toInt())
     override fun onDraw(g: Canvas) {
@@ -45,7 +45,7 @@ class Legend(c: Context) : View(c) {
 @SuppressLint("ViewConstructor")
 class Plot(c: Context, private val hours: List<Slot>, private val l: Limits, private val now: Int) : View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val d = resources.displayMetrics.density
-    init { contentDescription = "Wind and gusts over the next three days" }
+    init { contentDescription = tr("Wind and gusts over the next three days", "Wind und Böen in den nächsten drei Tagen") }
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (160 * d).toInt())
     override fun onDraw(g: Canvas) {
         if (hours.size < 2) return

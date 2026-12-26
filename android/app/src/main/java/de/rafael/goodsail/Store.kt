@@ -131,7 +131,7 @@ object Store {
     fun update(c: Context) { val a = c.applicationContext; if (!busy) { busy = true; tell(); work.execute { refresh(a) } } }
 
     fun warningsAt(c: Context, s: Spot, t: Long? = null): List<Warning> { val z = geo(c).zonesAt(s); return warnings.orEmpty().filter { w -> w.zones.any { it in z } && (t == null || w.activeAt(t)) } }
-    fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l).there(geo(c).areasAt(s)) } ?: Rating(NONE, listOf("no forecast"))
+    fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l).there(geo(c).areasAt(s)) } ?: Rating(NONE, listOf(tr("no forecast", "keine Vorhersage")))
     fun first(now: Long = System.currentTimeMillis()): Long { val f = fc ?: return 0; return if (now > f.end) f.start else maxOf(f.start, now / HOUR * HOUR) }
     fun hours(c: Context, s: Spot, l: Limits): List<Slot> { val f = fc ?: return emptyList(); return (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), s.lat, s.lon), rating(c, s, it, l).level, daylight(it, s.lat, s.lon)) } }
     /** The forecast for the rest of a trip, leaving now. */
@@ -148,5 +148,6 @@ object Store {
 }
 
 /** Starts reading at once, before the first screen is even made. */
-class GoodsailApp : android.app.Application() { override fun onCreate() { super.onCreate(); Store.prepare(this) }
+class GoodsailApp : android.app.Application() { override fun onCreate() { super.onCreate(); Lang.load(this); Store.prepare(this) }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); Lang.load(this) }
  }

@@ -42,12 +42,12 @@ class Forecast(private val b: ByteArray) {
     private val fields = HashMap<String, Field>()
     init {
         val n = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int
-        require(n in 2..b.size - 4) { "This forecast file can't be read" }
+        require(n in 2..b.size - 4) { tr("This forecast file can't be read", "Diese Vorhersagedatei lässt sich nicht lesen") }
         head = JSONObject(String(b, 4, n)); hours = head.getInt("hours"); start = time(head.getString("start")); end = start + (hours - 1) * HOUR; made = time(head.getString("made"))
         lat0 = head.getDouble("lat0"); lon0 = head.getDouble("lon0"); step = head.getDouble("step"); ny = head.getInt("ny"); nx = head.getInt("nx"); cell = ny * nx
         val f = head.getJSONArray("fields")
         for (i in 0 until f.length()) f.getJSONObject(i).let { fields[it.getString("name")] = Field(4 + n + i * hours * cell, it.getDouble("scale")) }
-        require(head.getInt("v") == 1 && b.size >= 4 + n + f.length() * hours * cell) { "This forecast file can't be read" }
+        require(head.getInt("v") == 1 && b.size >= 4 + n + f.length() * hours * cell) { tr("This forecast file can't be read", "Diese Vorhersagedatei lässt sich nicht lesen") }
     }
     /** The four grid points around a position with their weights. */
     fun corners(lat: Double, lon: Double): Corners? {
@@ -88,7 +88,7 @@ class Depth(b: ByteArray) {
 }
 
 // ---- both units, always ----
-fun r(x: Double, d: Int = 0): String = String.format(Locale.US, "%.${d}f", x)
+fun r(x: Double, d: Int = 0): String = String.format(Locale.US, "%.${d}f", x).let { if (Lang.german) it.replace('.', ',') else it }
 class Two(val a: String, val b: String) { override fun toString() = "$a · $b" }
 object Both {
     fun speed(kn: Double) = Two("${r(kn)} kn", "${r(kn * KMH)} km/h")
@@ -96,10 +96,15 @@ object Both {
     fun height(ft: Double) = Two("${r(ft, 1)} ft", "${r(ft * METRE, 1)} m")
     fun depth(ft: Double) = Two("${r(ft)} ft", "${r(ft * METRE, if (ft < 65) 1 else 0)} m")
     fun near(nm: Double) = Two("${(nm * 607.6).roundToInt() * 10} ft", "${(nm * 185.2).roundToInt() * 10} m")
-    fun far(nm: Double) = Two("${r(nm, if (nm < 10) 1 else 0)} nm", "${r(nm * KMH, if (nm < 5) 1 else 0)} km")
+    fun far(nm: Double) = Two("${r(nm, if (nm < 10) 1 else 0)} ${tr("nm", "sm")}", "${r(nm * KMH, if (nm < 5) 1 else 0)} km")
     fun temp(c: Double) = Two("${r(c * 9 / 5 + 32)} °F", "${r(c)} °C")
 }
-fun sector(d: Double) = listOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")[(d / 22.5).roundToInt() % 16]
+fun sector(d: Double) = listOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")[(d / 22.5).roundToInt() % 16].let { if (Lang.german) it.replace('E', 'O') else it }
+/** The Weather Service writes in English. The usual warnings by their German name; the text itself stays as it is. Same list in lang.js. */
+private val EVENTS = mapOf("Small Craft Advisory" to "Warnung für kleine Boote", "Gale Warning" to "Sturmwarnung", "Gale Watch" to "Vorwarnung vor Sturm", "Storm Warning" to "Schwere Sturmwarnung", "Storm Watch" to "Vorwarnung vor schwerem Sturm", "Hazardous Seas Warning" to "Warnung vor gefährlichem Seegang", "Hazardous Seas Watch" to "Vorwarnung vor gefährlichem Seegang", "Special Marine Warning" to "Besondere Seewarnung", "Marine Weather Statement" to "Hinweis zum Seewetter",
+    "Dense Fog Advisory" to "Nebelwarnung", "Dense Smoke Advisory" to "Warnung vor dichtem Rauch", "High Surf Advisory" to "Warnung vor hoher Brandung", "High Surf Warning" to "Warnung vor gefährlicher Brandung", "Beach Hazards Statement" to "Hinweis auf Gefahren am Strand", "Rip Current Statement" to "Hinweis auf Rippströmungen", "Wind Advisory" to "Windwarnung", "High Wind Warning" to "Warnung vor starkem Wind", "Tropical Storm Warning" to "Tropensturmwarnung", "Tropical Storm Watch" to "Vorwarnung vor Tropensturm",
+    "Hurricane Warning" to "Hurrikanwarnung", "Hurricane Watch" to "Vorwarnung vor Hurrikan", "Tsunami Warning" to "Tsunamiwarnung", "Tsunami Advisory" to "Tsunamihinweis", "Tsunami Watch" to "Tsunami-Vorwarnung", "Low Water Advisory" to "Warnung vor Niedrigwasser", "Coastal Flood Advisory" to "Hochwasserwarnung für die Küste")
+fun eventName(event: String) = if (Lang.german) EVENTS[event] ?: event else event
 
 // ---- areas and warnings ----
 class Ring(val x: DoubleArray, val y: DoubleArray) {
@@ -138,14 +143,14 @@ class Rating(val level: Int, val why: List<String>) { val sentence get() = why.j
 /** Bad from the limits on, caution from three quarters of them. Without wind or waves there is never a "good". */
 fun rate(v: Hour, warnings: List<Warning>, l: Limits): Rating {
     val bad = ArrayList<String>(); val care = ArrayList<String>(); val missing = ArrayList<String>()
-    fun check(x: Double?, limit: Double, name: String, f: (Double) -> Two) { when { x == null -> missing += "no $name forecast"; x >= limit -> bad += "$name ${f(x)}"; x >= limit * .75 -> care += "$name ${f(x)}" } }
-    check(v.wind, l.wind, "wind", Both::speed); check(v.gust, l.gust, "gusts", Both::speed); check(v.wave, l.wave, "waves", Both::height)
-    if (v.wave != null && v.wave >= 3 && v.wper != null) { if (v.wper <= v.wave) bad += "steep waves, only ${r(v.wper)} s apart" else if (v.wper < v.wave * 1.6) care += "short waves, ${r(v.wper)} s apart" }
-    if (v.vis != null) { if (v.vis < .5) bad += "fog, visibility ${Both.far(v.vis)}" else if (v.vis < 2) care += "poor visibility, ${Both.far(v.vis)}" }
-    for (w in warnings) (if (w.level == BAD) bad else care) += w.event
+    fun check(x: Double?, limit: Double, name: String, none: String, f: (Double) -> Two) { when { x == null -> missing += none; x >= limit -> bad += "$name ${f(x)}"; x >= limit * .75 -> care += "$name ${f(x)}" } }
+    check(v.wind, l.wind, tr("wind", "Wind"), tr("no wind forecast", "keine Windvorhersage"), Both::speed); check(v.gust, l.gust, tr("gusts", "Böen"), tr("no gusts forecast", "keine Böenvorhersage"), Both::speed); check(v.wave, l.wave, tr("waves", "Wellen"), tr("no waves forecast", "keine Wellenvorhersage"), Both::height)
+    if (v.wave != null && v.wave >= 3 && v.wper != null) { if (v.wper <= v.wave) bad += tr("steep waves, only ${r(v.wper)} s apart", "steile Wellen, nur ${r(v.wper)} s Abstand") else if (v.wper < v.wave * 1.6) care += tr("short waves, ${r(v.wper)} s apart", "kurze Wellen, ${r(v.wper)} s Abstand") }
+    if (v.vis != null) { if (v.vis < .5) bad += tr("fog, visibility ${Both.far(v.vis)}", "Nebel, Sicht ${Both.far(v.vis)}") else if (v.vis < 2) care += tr("poor visibility, ${Both.far(v.vis)}", "schlechte Sicht, ${Both.far(v.vis)}") }
+    for (w in warnings) (if (w.level == BAD) bad else care) += eventName(w.event)
     return when {
         bad.isNotEmpty() -> Rating(BAD, bad + care); missing.isNotEmpty() -> Rating(NONE, missing + care); care.isNotEmpty() -> Rating(CARE, care)
-        v.wind!! < 5 -> Rating(CARE, listOf("hardly any wind, ${Both.speed(v.wind)}: expect to motor")); else -> Rating(GOOD, listOf("wind, gusts and waves are within your limits"))
+        v.wind!! < 5 -> Rating(CARE, listOf(tr("hardly any wind, ${Both.speed(v.wind)}: expect to motor", "kaum Wind, ${Both.speed(v.wind)}: rechne mit dem Motor"))); else -> Rating(GOOD, listOf(tr("wind, gusts and waves are within your limits", "Wind, Böen und Wellen liegen in deinen Grenzen")))
     }
 }
 
@@ -163,9 +168,11 @@ fun windows(hours: List<Slot>, min: Int = 3): List<LongRange> {
     return out
 }
 val PACIFIC: ZoneId = ZoneId.of("America/Los_Angeles")
-private val DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US); private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+private val DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US); private val TAG = DateTimeFormatter.ofPattern("EEE, d. MMM", Locale.GERMAN); private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 fun local(t: Long) = Instant.ofEpochMilli(t).atZone(PACIFIC)
-fun dayText(t: Long): String = DAY.format(local(t))
+/** A day for the records: the same in both languages. */
+fun dayKey(t: Long): String = DAY.format(local(t))
+fun dayText(t: Long): String = if (Lang.german) TAG.format(local(t)).replace(".,", ",") else DAY.format(local(t))
 fun clock(t: Long): String = CLOCK.format(local(t))
 fun age(ms: Long): String { val m = max(0L, (ms / 6e4).roundToLong()); return when { m < 1 -> tr("just now", "gerade eben"); m < 60 -> tr("$m min ago", "vor $m min"); m < 2880 -> (m / 60.0).roundToInt().let { tr("$it h ago", "vor $it h") }; else -> (m / 1440.0).roundToInt().let { tr("$it days ago", "vor $it Tagen") } } }
 
@@ -178,11 +185,12 @@ class Harbour(val name: String, val lat: Double, val lon: Double, val hl: List<W
 }
 class Buoy(val id: String, val name: String, val lat: Double, val lon: Double, val time: Long, val wind: Double?, val wdir: Double?, val gust: Double?, val wave: Double?, val wper: Double?, val water: Double?)
 fun miles(a: Double, b: Double, c: Double, d: Double): Double { val s = sin((c - a) * DEG / 2).pow(2) + cos(a * DEG) * cos(c * DEG) * sin((d - b) * DEG / 2).pow(2); return 2 * 3440.065 * asin(sqrt(s)) }
-fun spotName(lat: Double, lon: Double): String { fun m(x: Double, p: String, q: String): String { val t = (abs(x) * 600).roundToLong(); return "${t / 600}° ${r(t % 600 / 10.0, 1)}′ ${if (x < 0) q else p}" }; return "${m(lat, "N", "S")}, ${m(lon, "E", "W")}" }
+fun spotName(lat: Double, lon: Double): String { fun m(x: Double, p: String, q: String): String { val t = (abs(x) * 600).roundToLong(); return "${t / 600}° ${r(t % 600 / 10.0, 1)}′ ${if (x < 0) q else p}" }; return "${m(lat, "N", "S")}${tr(", ", " ")}${m(lon, tr("E", "O"), "W")}" }
 
 // ---- shipping lanes and restricted areas ---- areas.json, see tools/build_areas.py; same rules and numbers as in core.js
 /** Kinds: lane, zone (between lanes), prec (ships cross), closed (only with permission), limited (open unless the Navy closes it), note, wide (a note, not drawn), rig. */
-class Area(val kind: String, val name: String, val text: String, val rule: String, val rings: List<Ring>, val flow: List<Point>, val at: Point?) {
+class Area(val kind: String, private val en: String, private val enText: String, val rule: String, val rings: List<Ring>, val flow: List<Point>, val at: Point?, private val de: String = en, private val deText: String = enText) {
+    val name get() = tr(en, de); val text get() = tr(enText, deText)
     val w = rings.minOf { it.w }; val e = rings.maxOf { it.e }; val s = rings.minOf { it.s }; val n = rings.maxOf { it.n }
     val shapes = rings.map { r -> Shape(9, DoubleArray(r.x.size * 2) { if (it % 2 == 0) mx(r.x[it / 2]) else my(r.y[it / 2]) }) }   // for the map
     fun has(lat: Double, lon: Double) = lon in w..e && lat in s..n && rings.count { it.has(lon, lat) } % 2 == 1
@@ -195,15 +203,15 @@ class Area(val kind: String, val name: String, val text: String, val rule: Strin
 }
 fun areas(json: String): List<Area> { val a = JSONArray(json); return List(a.length()) { i -> val o = a.getJSONObject(i); val r = o.getJSONArray("r"); val d = o.optJSONArray("d")
     Area(o.getString("k"), o.getString("n"), o.getString("t"), o.optString("c"), List(r.length()) { r.getJSONArray(it).let { g -> Ring(DoubleArray(g.length()) { k -> g.getJSONArray(k).getDouble(0) }, DoubleArray(g.length()) { k -> g.getJSONArray(k).getDouble(1) }) } },
-        if (d == null) emptyList() else List(d.length()) { d.getJSONArray(it).let { p -> Point(p.getDouble(1), p.getDouble(0)) } }, o.optJSONArray("p")?.let { Point(it.getDouble(1), it.getDouble(0)) }) } }
+        if (d == null) emptyList() else List(d.length()) { d.getJSONArray(it).let { p -> Point(p.getDouble(1), p.getDouble(0)) } }, o.optJSONArray("p")?.let { Point(it.getDouble(1), it.getDouble(0)) }, o.getString("nd"), o.getString("td")) } }
 /** What half a mile costs there when looking for a way: so it crosses lanes the short way and goes round what may be closed, with every square of the grid it touches. */
 private val TOLL = mapOf("lane" to 4, "zone" to 4, "prec" to 3, "limited" to 60, "closed" to 120, "rig" to 120); private const val STEEP = 30.0
-val ASK = linkedMapOf("closed" to "permission needed", "limited" to "ask first", "rig" to "very close")   // what makes a trip at least "caution"
+val ASK get() = linkedMapOf("closed" to tr("permission needed", "nur mit Erlaubnis"), "limited" to tr("ask first", "erst fragen"), "rig" to tr("very close", "ganz nah"))   // what makes a trip at least "caution"
 private fun reasons(a: List<Area>) = ASK.mapNotNull { (k, s) -> a.filter { it.kind == k }.map { it.name }.distinct().takeIf { it.isNotEmpty() }?.let { "$s: ${it.joinToString(", ")}" } }
 /** A rating at a spot inside these areas: good weather alone doesn't make it a good place to go. */
 fun Rating.there(a: List<Area>): Rating { val w = reasons(a); return if (w.isEmpty()) this else if (level == GOOD) Rating(CARE, w) else Rating(level, w + why) }
 /** Where the ships of a lane come from for a boat on this heading. */
-fun side(head: Double, ships: Double): String { val a = (ships + 180 - head + 720) % 360; return if (a < 30 || a > 330) "from ahead" else if (a > 150 && a < 210) "from behind" else if (a < 180) "from the right" else "from the left" }
+fun side(head: Double, ships: Double): String { val a = (ships + 180 - head + 720) % 360; return if (a < 30 || a > 330) tr("from ahead", "von vorn") else if (a > 150 && a < 210) tr("from behind", "von hinten") else if (a < 180) tr("from the right", "von rechts") else tr("from the left", "von links") }
 /** One area on the way: from and to in miles after the start. */
 class Pass(val a: Area, val from: Double, var to: Double, val side: String? = null)
 /** What the way leads through, in order. The zone between two lanes only counts at an end, a mere corner only where asking is needed. */
@@ -303,7 +311,7 @@ fun hazards(way: List<Point>, land: (Double, Double) -> Boolean, depth: (Double,
 }
 /** How the wind comes in: 0 from ahead, 180 from behind. */
 fun windAngle(head: Double, wdir: Double?) = wdir?.let { abs((it - head + 540) % 360 - 180) }
-fun pointOfSail(a: Double?) = when { a == null -> ""; a < 40 -> "against the wind"; a < 70 -> "close-hauled"; a < 110 -> "beam reach"; a < 155 -> "broad reach"; else -> "running" }
+fun pointOfSail(a: Double?) = when { a == null -> ""; a < 40 -> tr("against the wind", "gegen den Wind"); a < 70 -> tr("close-hauled", "hart am Wind"); a < 110 -> tr("beam reach", "halber Wind"); a < 155 -> tr("broad reach", "Raumwind"); else -> tr("running", "vor dem Wind") }
 class Leg(val s: Stop, val t: Long, val v: Hour, val rating: Rating, val day: Boolean) { val angle = windAngle(s.head, v.wdir); val level get() = rating.level }
 class Voyage(val dep: Long, val arrive: Long, val rating: Rating, val legs: List<Leg>) {
     val level get() = rating.level
@@ -312,27 +320,27 @@ class Voyage(val dep: Long, val arrive: Long, val rating: Rating, val legs: List
 }
 private val ORDER = intArrayOf(2, 0, 1, 3)   // by level: good, then caution, then no rating, then bad
 private fun dark(legs: List<Leg>): String {
-    val d = legs.indexOfFirst { it.day }; if (d < 0) return "in the dark all the way"; val n = legs.withIndex().indexOfFirst { (i, l) -> i > d && !l.day }
-    val p = listOfNotNull(if (d > 0) "until ${clock(legs[d].t)}" else null, if (n > 0) "from ${clock(legs[n].t)}" else null); return if (p.isEmpty()) "" else "in the dark " + p.joinToString(" and ")
+    val d = legs.indexOfFirst { it.day }; if (d < 0) return tr("in the dark all the way", "die ganze Zeit im Dunkeln"); val n = legs.withIndex().indexOfFirst { (i, l) -> i > d && !l.day }
+    val p = listOfNotNull(if (d > 0) tr("until ", "bis ") + clock(legs[d].t) else null, if (n > 0) tr("from ", "ab ") + clock(legs[n].t) else null); return if (p.isEmpty()) "" else tr("in the dark ", "im Dunkeln ") + p.joinToString(tr(" and ", " und "))
 }
 /** The whole trip for one departure. [at] gives the values and warnings there and then. */
 fun voyage(list: List<Stop>, dep: Long, end: Long, at: (Stop, Long) -> Pair<Hour, List<Warning>>, limits: Limits, danger: Danger = Danger()): Voyage {
     val legs = list.map { s -> val t = dep + (s.h * HOUR).roundToLong(); val (v, w) = at(s, t); Leg(s, t, v, rate(v, w, limits), daylight(t, s.lat, s.lon)) }
     val arrive = legs.last().t; val worst = legs.reduce { a, b -> if (ORDER[b.level] > ORDER[a.level]) b else a }; val night = dark(legs); val why = ArrayList<String>(); var level = worst.level
-    if (arrive > end) { why += "the forecast ends before you arrive"; if (level != BAD) level = NONE }
-    if (danger.land > .25) { why += "the way crosses land for ${Both.far(danger.land)}"; level = BAD }
+    if (arrive > end) { why += tr("the forecast ends before you arrive", "die Vorhersage endet vor deiner Ankunft"); if (level != BAD) level = NONE }
+    if (danger.land > .25) { why += tr("the way crosses land for ${Both.far(danger.land)}", "der Weg führt ${Both.far(danger.land)} über Land"); level = BAD }
     val ask = reasons(danger.passes.map { it.a }); if (ask.isNotEmpty()) { why += ask; if (level == GOOD) level = CARE }
-    if (worst.level != GOOD && !(arrive > end && worst.level == NONE)) { val same = legs.filter { it.level == worst.level }; val a = clock(same[0].t); val b = clock(same.last().t); why += "${if (a == b) "at $a" else "between $a and $b"}: ${worst.rating.why.joinToString(", ")}" }
-    if (danger.shallow != null) { why += "shallow water on the way, about ${Both.depth(danger.shallow.toDouble())}"; if (level == GOOD) level = CARE }
+    if (worst.level != GOOD && !(arrive > end && worst.level == NONE)) { val same = legs.filter { it.level == worst.level }; val a = clock(same[0].t); val b = clock(same.last().t); why += "${if (a == b) tr("at $a", "um $a") else tr("between $a and $b", "zwischen $a und $b")}: ${worst.rating.why.joinToString(", ")}" }
+    if (danger.shallow != null) { why += tr("shallow water on the way, about ${Both.depth(danger.shallow.toDouble())}", "flaches Wasser unterwegs, etwa ${Both.depth(danger.shallow.toDouble())}"); if (level == GOOD) level = CARE }
     if (night.isNotEmpty()) { why += night; if (level == GOOD) level = CARE }
-    if (why.isEmpty()) why += "wind, gusts and waves stay within your limits all the way"
+    if (why.isEmpty()) why += tr("wind, gusts and waves stay within your limits all the way", "Wind, Böen und Wellen bleiben den ganzen Weg in deinen Grenzen")
     return Voyage(dep, arrive, Rating(level, why), legs)
 }
 /** The best departure: good before caution before no rating before bad, then daylight, then close to the chosen time. */
 fun best(slots: List<Slot>, t: Long): Slot = slots.minWith(compareBy({ ORDER[it.level] }, { !it.day }, { abs(it.t - t) }))
 fun lasts(h: Double): String { val m = (h * 60).roundToInt(); return if (m < 60) "$m min" else "${m / 60} h" + if (m % 60 > 0) " ${m % 60} min" else "" }
 /** A name for the heading: a tapped spot only has its position as a name. */
-val Spot.short get() = if (name.first().isDigit()) "map spot" else name
+val Spot.short get() = if (name.first().isDigit()) tr("map spot", "Punkt auf der Karte") else name
 
 // ---- navigation ---- same rules and numbers as in core.js
 private const val BY = .1   // miles: this close, a corner or the destination counts as reached
@@ -359,13 +367,13 @@ fun crosses(a: Point, b: Point, land: (Double, Double) -> Boolean): Boolean { va
 fun bend(from: Double, to: Double) = ((to - from) % 360 + 540) % 360 - 180
 /** What to know now, the most urgent first. [kn] and [cog]: speed and course made good, null when unknown. */
 fun advice(g: Guide, kn: Double?, cog: Double?, passes: List<Pass> = emptyList(), rock: Pair<Sign, Double>? = null): List<String> {
-    if (g.arrived) return listOf("you have arrived"); val out = ArrayList<String>(); val t = if (cog == null || kn == null || kn < 1) 0.0 else bend(cog, g.steer)
-    fun way(d: Double) = if (d < 0) "left" else "right"
-    rock?.let { (m, nm) -> out += "careful, ${m.text.split(':', '.')[0].lowercase()} ${Both.near(nm)} ${if (nm < .03) "away" else "ahead"}" }
-    if (abs(t) > 10) out += "turn ${(abs(t) / 5).roundToInt() * 5}° to the ${way(t)}"
-    if (g.off > BY) out += "${Both.far(g.off)} ${if (g.right) "right" else "left"} of the route"
-    passes.firstOrNull { it.a.kind != "zone" && it.to > g.nm && it.from - g.nm < 1 }?.let { l -> out += "${if (l.from - g.nm < .05) "now in" else "in ${Both.far(l.from - g.nm)}"}: ${l.a.name}${l.side?.let { ", ships come $it" } ?: ""}" }
-    out += g.turn?.let { "in ${Both.far(it.nm)} turn ${way(it.by)} to ${it.to.roundToInt() % 360}°" } ?: "then straight to the destination"; return out
+    if (g.arrived) return listOf(tr("you have arrived", "du bist angekommen")); val out = ArrayList<String>(); val t = if (cog == null || kn == null || kn < 1) 0.0 else bend(cog, g.steer)
+    fun way(d: Double) = if (d < 0) tr("left", "links") else tr("right", "rechts")
+    rock?.let { (m, nm) -> out += m.text.split(':', '.')[0].let { tr("careful, ${it.lowercase()} ${Both.near(nm)} ${if (nm < .03) "away" else "ahead"}", "Vorsicht, $it, ${Both.near(nm)} ${if (nm < .03) "entfernt" else "voraus"}") } }
+    if (abs(t) > 10) out += tr("turn ${(abs(t) / 5).roundToInt() * 5}° to the ${way(t)}", "${(abs(t) / 5).roundToInt() * 5}° nach ${way(t)} drehen")
+    if (g.off > BY) out += "${Both.far(g.off)} " + if (g.right) tr("right of the route", "rechts der Route") else tr("left of the route", "links der Route")
+    passes.firstOrNull { it.a.kind != "zone" && it.to > g.nm && it.from - g.nm < 1 }?.let { l -> out += "${if (l.from - g.nm < .05) tr("now in", "jetzt hier") else "in ${Both.far(l.from - g.nm)}"}: ${l.a.name}${l.side?.let { tr(", ships come $it", ", Schiffe kommen $it") } ?: ""}" }
+    out += g.turn?.let { tr("in ${Both.far(it.nm)} turn ${way(it.by)} to ${it.to.roundToInt() % 360}°", "in ${Both.far(it.nm)} nach ${way(it.by)} auf ${it.to.roundToInt() % 360}°") } ?: tr("then straight to the destination", "dann geradeaus zum Ziel"); return out
 }
 /** Where the boat has been. [t] in seconds. A new point after 20 m; no line over a long gap. */
 class Mark(val lat: Double, val lon: Double, val t: Int) { val x = mx(lon); val y = my(lat) }

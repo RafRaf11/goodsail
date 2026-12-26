@@ -1,4 +1,5 @@
 // Data and rules without any page in it: reading the forecast file, units, the sailing rating, tides. Also used by the tests.
+import { tr, german, num, event, LOCALE } from "./lang.js";
 export const KMH = 1.852, M = 0.3048;
 export const PLACES = [
   ["Santa Barbara", 34.398, -119.69], ["Ventura", 34.243, -119.275], ["Channel Islands Harbor", 34.152, -119.235], ["Marina del Rey", 33.958, -118.468],
@@ -27,7 +28,7 @@ export class Forecast {
     this.cell = head.ny * head.nx;
     this.f = {};
     head.fields.forEach((f, i) => (this.f[f.name] = { data: new Uint8Array(buf, at + i * head.hours * this.cell, head.hours * this.cell), scale: f.scale }));
-    if (head.v !== 1 || buf.byteLength < at + head.fields.length * head.hours * this.cell) throw new Error("This forecast file can't be read");
+    if (head.v !== 1 || buf.byteLength < at + head.fields.length * head.hours * this.cell) throw new Error(tr("This forecast file can't be read", 'Diese Vorhersagedatei lässt sich nicht lesen'));
   }
   // Four corners with their weights; corners without data are left out. Null when nothing is near.
   corners(lat, lon) {
@@ -65,8 +66,8 @@ export class Depth {
   }
 }
 
-export const sector = (d) => ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][Math.round(d / 22.5) % 16];
-const r = (x, d = 0) => x.toFixed(d);
+export const sector = (d) => ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][Math.round(d / 22.5) % 16].replace("E", german ? "O" : "E").replace("E", german ? "O" : "E");
+const r = num, NM = tr("nm", "sm");
 // Both units, always.
 export const both = {
   speed: (kn) => [`${r(kn)} kn`, `${r(kn * KMH)} km/h`],
@@ -74,7 +75,7 @@ export const both = {
   height: (ft) => [`${r(ft, 1)} ft`, `${r(ft * M, 1)} m`],
   depth: (ft) => [`${r(ft)} ft`, `${r(ft * M, ft < 65 ? 1 : 0)} m`],
   near: (nm) => [`${Math.round(nm * 607.6) * 10} ft`, `${Math.round(nm * 185.2) * 10} m`],
-  far: (nm) => [`${r(nm, nm < 10 ? 1 : 0)} nm`, `${r(nm * KMH, nm < 5 ? 1 : 0)} km`],
+  far: (nm) => [`${r(nm, nm < 10 ? 1 : 0)} ${NM}`, `${r(nm * KMH, nm < 5 ? 1 : 0)} km`],
   temp: (c) => [`${r(c * 9 / 5 + 32)} °F`, `${r(c)} °C`],
 };
 export const pair = (p) => p.join(" · ");
@@ -112,28 +113,28 @@ export const activeAt = (w, t) => Date.parse(w.from) <= t + 18e5 && t - 18e5 <= 
 // v: values of one hour, warnings: those valid there and then. Without wind or waves there is never a "good".
 export function rate(v, warnings, limits = LIMITS) {
   const bad = [], care = [], missing = [];
-  const check = (x, limit, name, fmt) => {
-    if (x == null) return missing.push(`no ${name} forecast`);
+  const check = (x, limit, name, none, fmt) => {
+    if (x == null) return missing.push(none);
     if (x >= limit) bad.push(`${name} ${pair(fmt(x))}`);
     else if (x >= limit * 0.75) care.push(`${name} ${pair(fmt(x))}`);
   };
-  check(v.wind, limits.wind, "wind", both.speed);
-  check(v.gust, limits.gust, "gusts", both.speed);
-  check(v.wave, limits.wave, "waves", both.height);
+  check(v.wind, limits.wind, tr("wind", "Wind"), tr("no wind forecast", "keine Windvorhersage"), both.speed);
+  check(v.gust, limits.gust, tr("gusts", "Böen"), tr("no gusts forecast", "keine Böenvorhersage"), both.speed);
+  check(v.wave, limits.wave, tr("waves", "Wellen"), tr("no waves forecast", "keine Wellenvorhersage"), both.height);
   // Steep, short waves are rough well below the height limit.
   if (v.wave >= 3 && v.wper != null) {
-    if (v.wper <= v.wave) bad.push(`steep waves, only ${r(v.wper)} s apart`);
-    else if (v.wper < v.wave * 1.6) care.push(`short waves, ${r(v.wper)} s apart`);
+    if (v.wper <= v.wave) bad.push(tr(`steep waves, only ${r(v.wper)} s apart`, `steile Wellen, nur ${r(v.wper)} s Abstand`));
+    else if (v.wper < v.wave * 1.6) care.push(tr(`short waves, ${r(v.wper)} s apart`, `kurze Wellen, ${r(v.wper)} s Abstand`));
   }
   if (v.vis != null) {
-    if (v.vis < 0.5) bad.push(`fog, visibility ${pair(both.far(v.vis))}`);
-    else if (v.vis < 2) care.push(`poor visibility, ${pair(both.far(v.vis))}`);
+    if (v.vis < 0.5) bad.push(tr(`fog, visibility ${pair(both.far(v.vis))}`, `Nebel, Sicht ${pair(both.far(v.vis))}`));
+    else if (v.vis < 2) care.push(tr(`poor visibility, ${pair(both.far(v.vis))}`, `schlechte Sicht, ${pair(both.far(v.vis))}`));
   }
-  for (const w of warnings) (warningLevel(w) === 3 ? bad : care).push(w.event);
+  for (const w of warnings) (warningLevel(w) === 3 ? bad : care).push(event(w.event));
   if (bad.length) return { level: 3, why: bad.concat(care) };
   if (missing.length) return { level: 0, why: missing.concat(care) };
   if (care.length) return { level: 2, why: care };
-  return v.wind < 5 ? { level: 2, why: [`hardly any wind, ${pair(both.speed(v.wind))}: expect to motor`] } : { level: 1, why: ["wind, gusts and waves are within your limits"] };
+  return v.wind < 5 ? { level: 2, why: [tr(`hardly any wind, ${pair(both.speed(v.wind))}: expect to motor`, `kaum Wind, ${pair(both.speed(v.wind))}: rechne mit dem Motor`)] } : { level: 1, why: [tr('wind, gusts and waves are within your limits', 'Wind, Böen und Wellen liegen in deinen Grenzen')] };
 }
 
 // ---- sun and time ----
@@ -157,9 +158,9 @@ export function windows(hours, min = 3) {
   return out;
 }
 const Z = "America/Los_Angeles";
-const f = (o) => new Intl.DateTimeFormat("en-US", { timeZone: Z, hour12: false, hourCycle: "h23", ...o });
+const f = (o) => new Intl.DateTimeFormat(LOCALE, { timeZone: Z, hour12: false, hourCycle: "h23", ...o });
 const F = { day: f({ weekday: "short", day: "numeric", month: "short" }), time: f({ hour: "2-digit", minute: "2-digit" }), hour: f({ hour: "numeric" }) };
-export const dayText = (t) => F.day.format(t), timeText = (t) => F.time.format(t), hourOf = (t) => +F.hour.format(t);
+export const dayText = (t) => F.day.format(t).replace(".,", ","), timeText = (t) => F.time.format(t), hourOf = (t) => parseInt(F.hour.format(t), 10);
 
 // ---- tides ----
 // Height by the usual cosine between high and low water.
@@ -177,7 +178,7 @@ export function miles(a, b) {
 export const nearest = (list, p, ok = () => true) => list.filter(ok).map((s) => ({ s, nm: miles(s, p) })).sort((a, b) => a.nm - b.nm)[0];
 export function age(ms) {
   const m = Math.max(0, Math.round(ms / 6e4));
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+  return m < 1 ? tr('just now', 'gerade eben') : m < 60 ? tr(`${m} min ago`, `vor ${m} min`) : m < 48 * 60 ? tr(`${Math.round(m / 60)} h ago`, `vor ${Math.round(m / 60)} h`) : tr(`${Math.round(m / 1440)} days ago`, `vor ${Math.round(m / 1440)} Tagen`);
 }
 
 // ---- shipping lanes and restricted areas ---- reads areas.json, see tools/build_areas.py
@@ -186,7 +187,7 @@ export function age(ms) {
 const TOLL = { lane: 4, zone: 4, prec: 3, limited: 60, closed: 120, rig: 120 };
 const odd = (rings, x, y) => { let hit = false; for (const r of rings) for (let i = 1; i < r.length; i++) { const [ax, ay] = r[i - 1], [bx, by] = r[i]; if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) hit = !hit; } return hit; };
 export class Areas {
-  constructor(list = []) { this.list = list.map((a) => { const x = a.r.flat().map((p) => p[0]), y = a.r.flat().map((p) => p[1]); return { ...a, x0: Math.min(...x), x1: Math.max(...x), y0: Math.min(...y), y1: Math.max(...y) }; }); }
+  constructor(list = []) { this.list = list.map((a) => { const x = a.r.flat().map((p) => p[0]), y = a.r.flat().map((p) => p[1]); return { ...a, ...(german && a.nd ? { n: a.nd, t: a.td } : {}), x0: Math.min(...x), x1: Math.max(...x), y0: Math.min(...y), y1: Math.max(...y) }; }); }
   at(lat, lon) { return this.list.filter((a) => lon >= a.x0 && lon <= a.x1 && lat >= a.y0 && lat <= a.y1 && odd(a.r, lon, lat)); }
   // The tolls on the grid of the route check, 2 where there is nothing.
   tolls() {
@@ -208,14 +209,14 @@ export function flow(area, p) {
   return out;
 }
 // Where the ships of a lane come from for a boat on this heading.
-export function side(head, ships) { const a = (ships + 180 - head + 720) % 360; return a < 30 || a > 330 ? "from ahead" : a > 150 && a < 210 ? "from behind" : a < 180 ? "from the right" : "from the left"; }
+export function side(head, ships) { const a = (ships + 180 - head + 720) % 360; return a < 30 || a > 330 ? tr('from ahead', 'von vorn') : a > 150 && a < 210 ? tr('from behind', 'von hinten') : a < 180 ? tr('from the right', 'von rechts') : tr('from the left', 'von links'); }
 // What the way leads through, in order: [{ a, from, to, side }], from and to in miles after the start. The zone between two lanes only counts at an end, a mere corner only where asking is needed.
 export function passes(way, areas) {
   const nm = long(way), n = Math.max(1, Math.ceil(nm / 0.05)), out = [];
   for (let k = 0; k <= n; k++) { const d = (nm * k) / n, p = along(way, d); for (const a of areas.at(p.lat, p.lon)) { const o = out.findLast((x) => x.a === a); if (o && d - o.to < 0.5) o.to = d; else out.push({ a, from: d, to: d }); } }
   return out.filter((o) => ASK[o.a.k] || o.from === 0 || o.to === nm || (o.a.k !== "zone" && o.to - o.from > 0.3)).map((o) => { const p = along(way, (o.from + o.to) / 2), f = flow(o.a, p); return { ...o, side: f == null ? null : side(p.head, f) }; });
 }
-const ASK = { closed: "permission needed", limited: "ask first", rig: "very close" }; // what makes a trip at least "caution"
+const ASK = { closed: tr('permission needed', 'nur mit Erlaubnis'), limited: tr('ask first', 'erst fragen'), rig: tr('very close', 'ganz nah') }; // what makes a trip at least "caution"
 export const asks = (k) => ASK[k];
 const reasons = (areas) => Object.keys(ASK).map((k) => [k, [...new Set(areas.filter((a) => a.k === k).map((a) => a.n))]]).filter(([, n]) => n.length).map(([k, n]) => `${ASK[k]}: ${n.join(", ")}`);
 // A rating at a spot inside these areas: good weather alone doesn't make it a good place to go.
@@ -319,23 +320,23 @@ export function hazards(way, land, depth) {
 }
 // How the wind comes in: 0 from ahead, 180 from behind.
 export const windAngle = (head, wdir) => (wdir == null ? null : Math.abs(((wdir - head + 540) % 360) - 180));
-export const pointOfSail = (a) => (a == null ? "" : a < 40 ? "against the wind" : a < 70 ? "close-hauled" : a < 110 ? "beam reach" : a < 155 ? "broad reach" : "running");
+export const pointOfSail = (a) => (a == null ? "" : a < 40 ? tr('against the wind', 'gegen den Wind') : a < 70 ? tr('close-hauled', 'hart am Wind') : a < 110 ? tr('beam reach', 'halber Wind') : a < 155 ? tr('broad reach', 'Raumwind') : tr('running', 'vor dem Wind'));
 const ORDER = [2, 0, 1, 3]; // by level: good, then caution, then no rating, then bad
 function dark(legs) {
-  const d = legs.findIndex((l) => l.day), n = legs.findIndex((l, i) => i > d && !l.day), p = []; if (d < 0) return "in the dark all the way";
-  if (d > 0) p.push("until " + timeText(legs[d].t)); if (n > 0) p.push("from " + timeText(legs[n].t)); return p.length ? "in the dark " + p.join(" and ") : "";
+  const d = legs.findIndex((l) => l.day), n = legs.findIndex((l, i) => i > d && !l.day), p = []; if (d < 0) return tr('in the dark all the way', 'die ganze Zeit im Dunkeln');
+  if (d > 0) p.push(tr("until ", "bis ") + timeText(legs[d].t)); if (n > 0) p.push(tr("from ", "ab ") + timeText(legs[n].t)); return p.length ? tr("in the dark ", "im Dunkeln ") + p.join(tr(" and ", " und ")) : "";
 }
 // The whole trip for one departure. at(stop, t) gives { v, warnings } there and then.
 export function voyage(list, dep, end, at, limits, danger = { land: 0, shallow: null }) {
   const legs = list.map((s) => { const t = dep + s.h * 36e5, { v, warnings } = at(s, t), x = rate(v, warnings, limits); return { ...s, t, v, ...x, day: daylight(t, s.lat, s.lon), angle: windAngle(s.head, v.wdir) }; });
   const arrive = legs.at(-1).t, worst = legs.reduce((a, b) => (ORDER[b.level] > ORDER[a.level] ? b : a)), night = dark(legs), why = []; let level = worst.level;
-  if (arrive > end) { why.push("the forecast ends before you arrive"); if (level !== 3) level = 0; }
-  if (danger.land > 0.25) { why.push(`the way crosses land for ${pair(both.far(danger.land))}`); level = 3; }
+  if (arrive > end) { why.push(tr('the forecast ends before you arrive', 'die Vorhersage endet vor deiner Ankunft')); if (level !== 3) level = 0; }
+  if (danger.land > 0.25) { why.push(tr(`the way crosses land for ${pair(both.far(danger.land))}`, `der Weg führt ${pair(both.far(danger.land))} über Land`)); level = 3; }
   const ask = reasons((danger.passes ?? []).map((p) => p.a)); if (ask.length) { why.push(...ask); if (level === 1) level = 2; }
-  if (worst.level !== 1 && !(arrive > end && worst.level === 0)) { const same = legs.filter((l) => l.level === worst.level), a = timeText(same[0].t), b = timeText(same.at(-1).t); why.push(`${a === b ? "at " + a : `between ${a} and ${b}`}: ${worst.why.join(", ")}`); }
-  if (danger.shallow != null) { why.push(`shallow water on the way, about ${pair(both.depth(danger.shallow))}`); if (level === 1) level = 2; }
+  if (worst.level !== 1 && !(arrive > end && worst.level === 0)) { const same = legs.filter((l) => l.level === worst.level), a = timeText(same[0].t), b = timeText(same.at(-1).t); why.push(`${a === b ? tr("at ", "um ") + a : tr(`between ${a} and ${b}`, `zwischen ${a} und ${b}`)}: ${worst.why.join(", ")}`); }
+  if (danger.shallow != null) { why.push(tr(`shallow water on the way, about ${pair(both.depth(danger.shallow))}`, `flaches Wasser unterwegs, etwa ${pair(both.depth(danger.shallow))}`)); if (level === 1) level = 2; }
   if (night) { why.push(night); if (level === 1) level = 2; }
-  if (!why.length) why.push("wind, gusts and waves stay within your limits all the way");
+  if (!why.length) why.push(tr('wind, gusts and waves stay within your limits all the way', 'Wind, Böen und Wellen bleiben den ganzen Weg in deinen Grenzen'));
   const most = (k) => legs.reduce((m, l) => (l.v[k] == null ? m : Math.max(m ?? 0, l.v[k])), null);
   return { dep, arrive, level, why, legs, wind: most("wind"), gust: most("gust"), wave: most("wave"), ahead: legs.filter((l) => l.angle != null && l.angle < 40 && l.v.wind >= 5).length };
 }
@@ -363,11 +364,11 @@ export function crosses(a, b, land) { const nm = miles(a, b); for (let d = 0.1; 
 export const bend = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;
 // What to know now, the most urgent first. kn and cog: speed and course made good, null when unknown.
 export function advice(g, kn, cog, passes = [], rock = null) {
-  if (g.arrived) return ["you have arrived"]; const out = rock ? [`careful, ${rock.m.text[0].split(/[:.]/)[0].toLowerCase()} ${pair(both.near(rock.nm))} ${rock.nm < 0.03 ? "away" : "ahead"}`] : [], t = cog == null || kn == null || kn < 1 ? 0 : bend(cog, g.steer), way = (d) => (d < 0 ? "left" : "right"), far = (nm) => pair(both.far(nm)), deg = (d) => `${Math.round(d) % 360}°`;
-  if (Math.abs(t) > 10) out.push(`turn ${Math.round(Math.abs(t) / 5) * 5}° to the ${way(t)}`);
-  if (g.off > BY) out.push(`${far(g.off)} ${g.right ? "right" : "left"} of the route`);
-  const l = passes.find((x) => x.a.k !== "zone" && x.to > g.nm && x.from - g.nm < 1); if (l) out.push(`${l.from - g.nm < 0.05 ? "now in" : `in ${far(l.from - g.nm)}`}: ${l.a.n}${l.side ? `, ships come ${l.side}` : ""}`);
-  out.push(g.turn ? `in ${far(g.turn.nm)} turn ${way(g.turn.by)} to ${deg(g.turn.to)}` : "then straight to the destination"); return out;
+  if (g.arrived) return [tr('you have arrived', 'du bist angekommen')]; const out = rock ? [tr(`careful, ${said(rock.m).split(/[:.]/)[0].toLowerCase()} ${pair(both.near(rock.nm))} ${rock.nm < 0.03 ? "away" : "ahead"}`, `Vorsicht, ${said(rock.m).split(/[:.]/)[0]}, ${pair(both.near(rock.nm))} ${rock.nm < 0.03 ? "entfernt" : "voraus"}`)] : [], t = cog == null || kn == null || kn < 1 ? 0 : bend(cog, g.steer), way = (d) => (d < 0 ? tr("left", "links") : tr("right", "rechts")), far = (nm) => pair(both.far(nm)), deg = (d) => `${Math.round(d) % 360}°`;
+  if (Math.abs(t) > 10) out.push(tr(`turn ${Math.round(Math.abs(t) / 5) * 5}° to the ${way(t)}`, `${Math.round(Math.abs(t) / 5) * 5}° nach ${way(t)} drehen`));
+  if (g.off > BY) out.push(tr(`${far(g.off)} ${g.right ? "right" : "left"} of the route`, `${far(g.off)} ${g.right ? "rechts" : "links"} der Route`));
+  const l = passes.find((x) => x.a.k !== "zone" && x.to > g.nm && x.from - g.nm < 1); if (l) out.push(`${l.from - g.nm < 0.05 ? tr("now in", "jetzt hier") : `in ${far(l.from - g.nm)}`}: ${l.a.n}${l.side ? tr(`, ships come ${l.side}`, `, Schiffe kommen ${l.side}`) : ""}`);
+  out.push(g.turn ? tr(`in ${far(g.turn.nm)} turn ${way(g.turn.by)} to ${deg(g.turn.to)}`, `in ${far(g.turn.nm)} nach ${way(g.turn.by)} auf ${deg(g.turn.to)}`) : tr('then straight to the destination', 'dann geradeaus zum Ziel')); return out;
 }
 // The line of where the boat has been: points [lat, lon, seconds]. A new one after 20 m; no line over a long gap.
 export const moved = (a, p, acc = 0) => acc <= 50 && (!a || miles({ lat: a[0], lon: a[1] }, p) * 1852 > Math.max(20, acc));
@@ -387,6 +388,7 @@ export function shapes(buf) {
 }
 
 // ---- what the sea chart shows: buoys, lights, rocks, wrecks, soundings ---- (tools/build_chart.py)
+export const said = (m) => (german && m.text[1]) || m.text[0]; // what a mark is, in the chosen language
 export class Chart {
   constructor(j, buf) {
     this.made = j.made; this.contours = j.contours; this.icons = j.icons;

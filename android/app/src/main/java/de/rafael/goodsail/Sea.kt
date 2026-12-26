@@ -19,8 +19,8 @@ private val AIR = Scale("kn", "km/h", KMH, 0, steps(0.0 to "#CFE3F1", 5.0 to "#8
 val SCALES = mapOf("wind" to AIR, "gust" to AIR,
     "wave" to Scale("ft", "m", METRE, 1, steps(0.0 to "#D5E8F0", 2.0 to "#93C6DF", 4.0 to "#4E9FCF", 6.0 to "#4B77C1", 8.0 to "#6A4FB3", 10.0 to "#8E2A83", 13.0 to "#B01E4F")),
     "cur" to Scale("kn", "km/h", KMH, 1, steps(0.0 to "#DCE9E4", 0.3 to "#A8D5C2", 0.6 to "#62B69B", 1.0 to "#2D8F85", 1.5 to "#1F6480", 2.0 to "#2F3F78")))
-val LAYERS = listOf("wind" to "Wind", "gust" to "Gusts", "wave" to "Waves", "cur" to "Current")
-val BASES = listOf("simple" to "Simple", "chart" to "Nautical", "photo" to "Satellite")
+val LAYERS get() = listOf("wind" to "Wind", "gust" to tr("Gusts", "Böen"), "wave" to tr("Waves", "Wellen"), "cur" to tr("Current", "Strömung"))
+val BASES get() = listOf("simple" to tr("Simple", "Einfach"), "chart" to tr("Nautical", "Seekarte"), "photo" to tr("Satellite", "Satellit"))
 val MARKS = listOf("–", "✓", "!", "✕")
 
 // Roads by kind (motorway, trunk, primary, secondary) and names by level: from which zoom, how wide, which colour. Same in app.js.
@@ -180,7 +180,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         line.color = halo; line.strokeWidth = 4 * d; if (base != "simple") g.drawRect(edge, line); line.color = bright; line.strokeWidth = 2 * d; line.pathEffect = dashes
         val m = 24 * d; val dash = 12 * d; fun near(v: Float) = if (v < -m) v + dash * floor((-m - v) / dash) else v   // only what can be seen: thousands of dashes outside take long
         if (RectF.intersects(edge, RectF(0f, 0f, width.toFloat(), height.toFloat()))) g.drawRect(near(edge.left), near(edge.top), min(edge.right, width + m), min(edge.bottom, height + m), line); line.pathEffect = null
-        if (zoom < 7.4) { write(g, "Forecast area", edge.centerX(), edge.top - 11 * d, 12.5f, Paint.Align.CENTER); taken += RectF(edge.centerX() - 46 * d, edge.top - 21 * d, edge.centerX() + 46 * d, edge.top) }
+        if (zoom < 7.4) { write(g, tr("Forecast area", "Vorhersagegebiet"), edge.centerX(), edge.top - 11 * d, 12.5f, Paint.Align.CENTER); taken += RectF(edge.centerX() - 46 * d, edge.top - 21 * d, edge.centerX() + 46 * d, edge.top) }
         if (zoom >= FAR && lanes && base != "chart") drawAreas(g, if (dark && base == "simple") 0xF08AD0 else 0xA81E80)   // the chart has its own
         if (zoom < FAR) { taken += edge; drawNames(g, dark); drawTrail(g); dot(g, dark); return }
         val f = Store.fc ?: return; val n = f.hour(time)
