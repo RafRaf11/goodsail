@@ -77,3 +77,26 @@ test("compass", () => {
   near(C.declination(33.98, -118.45), 11.35, 0.1); near(C.declination(32.7, -117.2), 10.85, 0.1); near(C.declination(34.4, -120.5), 11.82, 0.1);
   near(C.swing(350, 10, 0.5), 0, 1e-9); near(C.swing(10, 350, 0.25), 5, 1e-9); near(C.swing(90, 180, 1), 180, 1e-9);
 });
+
+// ---- navigation ---- the same cases as in CoreTest.kt
+test("navigation along the way", () => {
+  const way = [{ lat: 33, lon: -119 }, { lat: 33.5, lon: -119 }, { lat: 33.5, lon: -118.4 }], at = (lat, lon) => C.guide(way, { lat, lon }), all = C.long(way); // 30 miles north, then 30 east
+  let g = at(33.1, -119); near(g.steer, 0, 1e-6); near(g.off, 0, 1e-6); near(g.nm, 6, 0.02); near(g.left, all - 6, 0.02); near(g.turn.nm, 24, 0.03); near(g.turn.by, 90, 0.5); assert.equal(g.i, 1); assert.equal(g.arrived, false);
+  g = at(33.1, -118.98); near(g.off, 1, 0.01); assert.equal(g.right, true); near(g.steer, 341.5, 0.5); // a mile beside it: back to the way three miles ahead
+  g = at(33.1, -119.02); assert.equal(g.right, false); near(g.steer, 18.5, 0.5);
+  g = at(33.499, -119); assert.equal(g.i, 2); near(g.steer, 90, 8); assert.equal(g.turn, null); near(g.left, 30, 0.1); // the corner counts as reached
+  g = at(33.45, -118.7); assert.equal(g.i, 2); assert.equal(g.right, true); near(g.off, 3, 0.01);
+  g = at(33.5, -118.401); assert.equal(g.arrived, true); near(g.nm, all, 0.1); g = at(32.9, -119); near(g.nm, 0, 1e-6); near(g.off, 6, 0.01); near(g.steer, 0, 1e-6);
+  const wall = (lon, lat) => lat > 33.2 && lat < 33.21; assert.equal(C.crosses(way[0], way[1], wall), true); assert.equal(C.crosses(way[1], way[2], wall), false); assert.equal(C.crosses({ lat: 33.209, lon: -119 }, way[1], wall), false);
+  assert.equal(C.bend(350, 10), 20); assert.equal(C.bend(10, 350), -20);
+});
+test("what navigation says", () => {
+  const way = [{ lat: 33, lon: -119 }, { lat: 33.5, lon: -119 }, { lat: 33.5, lon: -118.4 }], g = C.guide(way, { lat: 33.1, lon: -119 }), lane = { a: { k: "lane", n: "Lane" }, from: 6.5, to: 7.5, side: "from the left" };
+  assert.deepEqual(C.advice(g, 5, 2), ["in 24 nm · 44 km turn right to 90°"]); assert.deepEqual(C.advice(g, 5, 31)[0], "turn 30° to the left"); assert.equal(C.advice(g, 0.4, 90).length, 1); assert.equal(C.advice(g, null, null).length, 1);
+  assert.equal(C.advice(g, 5, 0, [lane])[0], "in 0.5 nm · 0.9 km: Lane, ships come from the left"); assert.equal(C.advice(g, 5, 0, [{ ...lane, from: 5 }])[0], "now in: Lane, ships come from the left"); assert.equal(C.advice(g, 5, 0, [{ ...lane, from: 8, to: 9 }]).length, 1);
+  assert.equal(C.advice(C.guide(way, { lat: 33.1, lon: -118.98 }), 5, 340)[0], "1.0 nm · 1.9 km right of the route"); assert.deepEqual(C.advice(C.guide(way, way[2]), 5, 0), ["you have arrived"]);
+});
+test("the line of where the boat has been", () => {
+  const a = [33, -119, 1000], p = (m) => ({ lat: 33 + m / 111120, lon: -119 }); assert.equal(C.moved(null, p(0)), true); assert.equal(C.moved(a, p(10)), false); assert.equal(C.moved(a, p(30)), true); assert.equal(C.moved(a, p(30), 40), false); assert.equal(C.moved(a, p(900), 80), false);
+  assert.equal(C.joined(a, [33.1, -119, 1500]), true); assert.equal(C.joined(a, [33.1, -119, 9000]), false); assert.equal(C.joined(a, [33.001, -119, 9000]), true);
+});

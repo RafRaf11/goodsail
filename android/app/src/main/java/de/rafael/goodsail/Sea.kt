@@ -38,6 +38,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     var onTap: (Spot) -> Unit = {}; var onLeg: (Int) -> Unit = {}
     var routing = false; var ends = emptyList<Pair<String, Spot>>(); var way = emptyList<Point>(); var legs = emptyList<Leg>(); var leg = -1   // the route check
     var lanes = true; var needle: View? = null   // the arrow at the own position is a view of its own: turning it doesn't draw the map again
+    var nav = false; var held = false; var trail = true   // navigation; the map was moved by hand; the red line
     var free = Rect()  // paddings covered by bars and the panel
     private val d = resources.displayMetrics.density; private val tiles = Tiles(c.applicationContext) { invalidate() }
     private val world get() = 256.0 * d * 2.0.pow(zoom)
@@ -69,7 +70,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     private val pinch = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() { override fun onScale(g: ScaleGestureDetector): Boolean { zoomAt(g.scaleFactor.toDouble(), g.focusX, g.focusY); return true } })
     private val touch = GestureDetector(c, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean { scroller.forceFinished(true); return true }
-        override fun onScroll(a: MotionEvent?, b: MotionEvent, x: Float, y: Float): Boolean { cx += x / world; cy += y / world; hold(); return true }
+        override fun onScroll(a: MotionEvent?, b: MotionEvent, x: Float, y: Float): Boolean { held = true; cx += x / world; cy += y / world; hold(); return true }
         override fun onFling(a: MotionEvent?, b: MotionEvent, x: Float, y: Float): Boolean { fx = 0; fy = 0; scroller.fling(0, 0, -x.toInt(), -y.toInt(), -20000, 20000, -20000, 20000); postInvalidateOnAnimation(); return true }
         override fun onDoubleTap(e: MotionEvent): Boolean { zoomAt(2.0, e.x, e.y); return true }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean { tap(e.x, e.y); return true }
@@ -81,7 +82,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         zoom = ln(min(w / (mx(-117.0) - mx(-120.9)), max(h, 80 * d) / (my(32.4) - my(34.6))) / (256 * d)) / ln(2.0)
         cx = mx(-118.95) + (free.right - free.left) / 2 / world; cy = my(33.5) + (free.bottom - free.top) / 2 / world; hold()
     }
-    fun go(s: Spot) { zoom = max(zoom, 9.0); cx = mx(s.lon) + (free.right - free.left) / 2 / world; cy = my(s.lat) + (free.bottom - free.top) / 2 / world; hold() }
+    fun go(s: Spot, least: Double = 9.0) { zoom = max(zoom, least); cx = mx(s.lon) + (free.right - free.left) / 2 / world; cy = my(s.lat) + (free.bottom - free.top) / 2 / world; hold() }
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); painter.shutdown(); tiles.close() }
 
     // ---- drawing ----
@@ -168,7 +169,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         line.color = halo; line.strokeWidth = 4 * d; if (base != "simple") g.drawRect(edge, line); line.color = bright; line.strokeWidth = 2 * d; line.pathEffect = dashes; g.drawRect(edge, line); line.pathEffect = null
         if (zoom < 7.4) { write(g, "Forecast area", edge.centerX(), edge.top - 11 * d, 12.5f, Paint.Align.CENTER); taken += RectF(edge.centerX() - 46 * d, edge.top - 21 * d, edge.centerX() + 46 * d, edge.top) }
         if (zoom >= FAR && lanes && base != "chart") drawAreas(g, if (dark && base == "simple") 0xF08AD0 else 0xA81E80)   // the chart has its own
-        if (zoom < FAR) { taken += edge; drawNames(g, dark); dot(g, dark); return }
+        if (zoom < FAR) { taken += edge; drawNames(g, dark); drawTrail(g); dot(g, dark); return }
         val f = Store.fc ?: return; val n = f.hour(time)
 
         // Places first: their names keep the arrows away.
@@ -202,7 +203,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
             val l = levels[p.s.name] ?: NONE; fill.color = intArrayOf(0xFF5A6778.toInt(), 0xFF147A4B.toInt(), 0xFFFFC542.toInt(), 0xFFB3261E.toInt())[l]; g.drawCircle(p.x, p.y, 9 * d, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawCircle(p.x, p.y, 9 * d, line)
             text.style = Paint.Style.FILL; text.textSize = 12 * d; text.textAlign = Paint.Align.CENTER; text.color = if (l == CARE) ink else Color.WHITE; g.drawText(MARKS[l], p.x, p.y - (text.ascent() + text.descent()) / 2, text); hits += p
         }
-        if (way.isNotEmpty()) drawWay(g, marks); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
+        if (way.isNotEmpty()) drawWay(g, marks); drawTrail(g); if (nav && way.size > 1) drawAim(g); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
         for ((p, x, al) in names) write(g, p.s.name, x, p.y, 13f, al)
         dot(g, dark)
     }
@@ -243,7 +244,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         val q = way.map { PointF(sx(it.lon), sy(it.lat)) }
         for ((a, b) in q.zipWithNext()) { val n = min(400, ceil(hypot(b.x - a.x, b.y - a.y) / (16 * d)).toInt()); for (k in 0..n) { val f = if (n > 0) k.toFloat() / n else 0f; val x = a.x + (b.x - a.x) * f; val y = a.y + (b.y - a.y) * f; if (x > -9 * d && y > -9 * d && x < width + 9 * d && y < height + 9 * d) taken += RectF(x - 6 * d, y - 6 * d, x + 6 * d, y + 6 * d) } }
         val out = ArrayList<Hit>(); val put = arrayListOf(q.first(), q.last())
-        for (i in 1 until legs.size - 1) { val l = legs[i]; val x = sx(l.s.lon); val y = sy(l.s.lat); if (i == leg || put.none { hypot(it.x - x, it.y - y) < 24 * d }) { put += PointF(x, y); taken += RectF(x - 12 * d, y - 12 * d, x + 12 * d, y + 12 * d); out += Hit(x, y, Spot("", l.s.lat, l.s.lon), i) } }
+        if (!nav) for (i in 1 until legs.size - 1) { val l = legs[i]; val x = sx(l.s.lon); val y = sy(l.s.lat); if (i == leg || put.none { hypot(it.x - x, it.y - y) < 24 * d }) { put += PointF(x, y); taken += RectF(x - 12 * d, y - 12 * d, x + 12 * d, y + 12 * d); out += Hit(x, y, Spot("", l.s.lat, l.s.lon), i) } }
         for (p in listOf(q.first(), q.last())) taken += RectF(p.x - 12 * d, p.y - 38 * d, p.x + 12 * d, p.y)
         return out
     }
@@ -254,6 +255,22 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         for (h in marks) { val l = legs[h.leg]; fill.color = intArrayOf(0xFF5A6778.toInt(), 0xFF147A4B.toInt(), 0xFFFFC542.toInt(), 0xFFB3261E.toInt())[l.level]; g.drawCircle(h.x, h.y, 10 * d, fill); line.color = Color.WHITE; line.strokeWidth = 2 * d; g.drawCircle(h.x, h.y, 10 * d, line)
             text.style = Paint.Style.FILL; text.textSize = 11 * d; text.textAlign = Paint.Align.CENTER; text.color = if (l.level == CARE) ink else Color.WHITE; g.drawText("${local(l.t).hour}", h.x, h.y - (text.ascent() + text.descent()) / 2, text); hits += h }
         legs.getOrNull(leg)?.let { val x = sx(it.s.lon); val y = sy(it.s.lat); line.color = Color.WHITE; line.strokeWidth = 6 * d; g.drawCircle(x, y, 16 * d, line); line.color = ink; line.strokeWidth = 3 * d; g.drawCircle(x, y, 16 * d, line) }
+    }
+    private val dots = DashPathEffect(floatArrayOf(2 * d, 9 * d), 0f)
+    /** From the boat to where it should steer. */
+    private fun drawAim(g: Canvas) {
+        val m = me ?: return; val a = guide(way, Point(m.lat, m.lon)); if (a.arrived) return; val x = sx(a.aim.lon); val y = sy(a.aim.lat); road2.rewind(); road2.moveTo(sx(m.lon), sy(m.lat)); road2.lineTo(x, y)
+        line.pathEffect = dots; line.color = Color.WHITE; line.strokeWidth = 8 * d; g.drawPath(road2, line); line.color = 0xFF1769E0.toInt(); line.strokeWidth = 4.5f * d; g.drawPath(road2, line); line.pathEffect = null
+        fill.color = Color.WHITE; g.drawCircle(x, y, 7 * d, fill); line.strokeWidth = 4 * d; g.drawCircle(x, y, 7 * d, line)
+    }
+    /** Where the boat has been, in red. */
+    private fun drawTrail(g: Canvas) {
+        val p = Trail.marks; if (!trail || p.isEmpty()) return; val s = world; val ox = width / 2.0 - cx * s; val oy = height / 2.0 - cy * s; val m = 20 * d; road2.rewind(); var x0 = 0f; var y0 = 0f; var open = false
+        fun out(x: Float, y: Float) = if (x < -m) 1 else if (x > width + m) 2 else if (y < -m) 3 else if (y > height + m) 4 else 0
+        fun to(x: Float, y: Float) { val o = out(x, y); if (o != 0 && o == out(x0, y0)) open = false else { if (!open) road2.moveTo(x0, y0); road2.lineTo(x, y); open = true }; x0 = x; y0 = y }
+        for (i in p.indices) { val x = (p[i].x * s + ox).toFloat(); val y = (p[i].y * s + oy).toFloat(); if (i == 0 || !joined(p[i - 1], p[i])) { x0 = x; y0 = y; open = false } else if (i == p.size - 1 || abs(x - x0) + abs(y - y0) >= 2 * d) to(x, y) }
+        Nav.fix?.let { f -> me?.let { if (joined(p.last(), Mark(it.lat, it.lon, (f.t / 1000).toInt()))) to(sx(it.lon), sy(it.lat)) } }
+        line.color = Color.WHITE; line.strokeWidth = 6 * d; g.drawPath(road2, line); line.color = 0xFFE0141E.toInt(); line.strokeWidth = 3.5f * d; g.drawPath(road2, line)
     }
     private fun pin(g: Canvas, x: Float, y: Float, letter: String) {
         val p = Path().apply { moveTo(x, y); lineTo(x - 8 * d, y - 19 * d); arcTo(RectF(x - 11 * d, y - 37 * d, x + 11 * d, y - 15 * d), 135f, 270f); close() }

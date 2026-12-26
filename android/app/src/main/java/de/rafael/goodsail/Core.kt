@@ -332,6 +332,43 @@ fun lasts(h: Double): String { val m = (h * 60).roundToInt(); return if (m < 60)
 /** A name for the heading: a tapped spot only has its position as a name. */
 val Spot.short get() = if (name.first().isDigit()) "map spot" else name
 
+// ---- navigation ---- same rules and numbers as in core.js
+private const val BY = .1   // miles: this close, a corner or the destination counts as reached
+class Turn(val nm: Double, val to: Double, val by: Double)
+/** Where the boat is on the way and what to steer. [nm]: miles behind it, [left]: miles to go, [off]: miles beside the way, [right]: on its right side. */
+class Guide(val i: Int, val off: Double, val right: Boolean, val aim: Point, val steer: Double, val turn: Turn?, val left: Double, val nm: Double, val arrived: Boolean)
+fun guide(way: List<Point>, p: Point): Guide {
+    class Foot(val i: Int, val at: Point, val off: Double, val right: Boolean)
+    val k = cos(p.lat * DEG); val last = way.size - 1
+    fun foot(i: Int): Foot {
+        val a = way[i - 1]; val b = way[i]; val x = (b.lon - a.lon) * k; val y = b.lat - a.lat; val u = (p.lon - a.lon) * k; val v = p.lat - a.lat; val n = x * x + y * y; val f = if (n > 0) ((u * x + v * y) / n).coerceIn(0.0, 1.0) else 0.0
+        return Foot(i, Point(a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f), hypot(u - f * x, v - f * y) * 60, x * v - y * u < 0)
+    }
+    var at = foot(1); for (i in 2..last) { val f = foot(i); if (f.off < at.off) at = f }
+    while (at.i < last && miles(p, way[at.i]) < BY) at = foot(at.i + 1)
+    // Aims at the next corner, or back to the way when the boat is beside it. Never past the corner: that could be over land.
+    val next = way[at.i]; val d = miles(at.at, next); val ahead = max(.5, 3 * at.off); val f = if (d > ahead) ahead / d else 1.0; val aim = Point(at.at.lat + (next.lat - at.at.lat) * f, at.at.lon + (next.lon - at.at.lon) * f)
+    val rest = long(way.drop(at.i)); val turn = if (at.i < last) course(next, way[at.i + 1]).let { Turn(miles(p, next), it, bend(course(way[at.i - 1], next), it)) } else null
+    return Guide(at.i, at.off, at.right, aim, course(p, aim), turn, miles(p, aim) + miles(aim, next) + rest, long(way) - d - rest, miles(p, way[last]) < BY)
+}
+/** Is there land on the straight line? The first steps don't count: at a dock the map is often a little off. */
+fun crosses(a: Point, b: Point, land: (Double, Double) -> Boolean): Boolean { val nm = miles(a, b); var d = .1; while (d < nm) { if (land(a.lat + (b.lat - a.lat) * d / nm, a.lon + (b.lon - a.lon) * d / nm)) return true; d += .05 }; return false }
+/** From one direction to another: -180 to 180, positive is to the right. */
+fun bend(from: Double, to: Double) = ((to - from) % 360 + 540) % 360 - 180
+/** What to know now, the most urgent first. [kn] and [cog]: speed and course made good, null when unknown. */
+fun advice(g: Guide, kn: Double?, cog: Double?, passes: List<Pass> = emptyList()): List<String> {
+    if (g.arrived) return listOf("you have arrived"); val out = ArrayList<String>(); val t = if (cog == null || kn == null || kn < 1) 0.0 else bend(cog, g.steer)
+    fun way(d: Double) = if (d < 0) "left" else "right"
+    if (abs(t) > 10) out += "turn ${(abs(t) / 5).roundToInt() * 5}° to the ${way(t)}"
+    if (g.off > BY) out += "${Both.far(g.off)} ${if (g.right) "right" else "left"} of the route"
+    passes.firstOrNull { it.a.kind != "zone" && it.to > g.nm && it.from - g.nm < 1 }?.let { l -> out += "${if (l.from - g.nm < .05) "now in" else "in ${Both.far(l.from - g.nm)}"}: ${l.a.name}${l.side?.let { ", ships come $it" } ?: ""}" }
+    out += g.turn?.let { "in ${Both.far(it.nm)} turn ${way(it.by)} to ${it.to.roundToInt() % 360}°" } ?: "then straight to the destination"; return out
+}
+/** Where the boat has been. [t] in seconds. A new point after 20 m; no line over a long gap. */
+class Mark(val lat: Double, val lon: Double, val t: Int) { val x = mx(lon); val y = my(lat) }
+fun moved(a: Mark?, p: Point, acc: Double = 0.0) = acc <= 50 && (a == null || miles(a.lat, a.lon, p.lat, p.lon) * 1852 > max(20.0, acc))
+fun joined(a: Mark, b: Mark) = b.t - a.t < 600 || miles(a.lat, a.lon, b.lat, b.lon) < .3
+
 // ---- map projection: the whole world is 0..1 ----
 fun mx(lon: Double) = (lon + 180) / 360
 fun my(lat: Double) = .5 - ln(tan(PI / 4 + lat * DEG / 2)) / (2 * PI)

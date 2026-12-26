@@ -7,7 +7,7 @@ const S = {
   fc: null, obs: null, warnings: null, tides: null, geo: null, depth: null,
   t: null, spot: store.get("home", C.PLACES.find((p) => p.name === "Marina del Rey")), layer: store.get("layer", "wind"), base: store.get("base", "simple"),
   limits: { ...C.LIMITS, ...store.get("limits", {}) }, theme: store.get("theme", "auto"), lanes: store.get("lanes", true), areas: null, me: null, head: null, playing: 0, failed: false, busy: false,
-  route: { from: null, to: null, speed: 5, ...store.get("route", {}) }, routing: false, pick: null, leg: null, // the route check: on or off, which end the next tap sets, the chosen hour under way
+  route: { from: null, to: null, speed: 5, ...store.get("route", {}) }, routing: false, pick: null, leg: null, nav: false, hold: false, fix: null, trail: store.get("trail", true), track: store.get("track", []).filter((p) => p[2] > Date.now() / 1000 - 7 * 86400), // the route check: on or off, which end the next tap sets, the chosen hour under way
 };
 const ICON = { play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>', stop: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>' };
 const WORD = ["No rating", "Good to sail", "Caution", "Bad"], MARK = ["–", "✓", "!", "✕"];
@@ -84,7 +84,7 @@ function makeMap() {
   map.getCanvasContainer().after(over); over.after(me);
   map.on("error", () => {}); // tiles that can't load without a connection
   map.on("load", () => { ready = true; restyle(); paintField(); });
-  map.on("render", drawOver);
+  map.on("render", drawOver); map.on("dragstart", () => { S.hold = true; });
   map.on("click", tap);
   window.__map = map;
 }
@@ -197,7 +197,7 @@ function drawOver() {
     g.beginPath(); g.arc(q.x, q.y, 9, 0, 7); g.fillStyle = ["#5A6778", "#147A4B", "#FFC542", "#B3261E"][l]; g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 2; g.stroke();
     g.font = "800 12px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = l === 2 ? ink : "#fff"; g.fillText(MARK[l], q.x, q.y + 0.5); hits.push({ x: q.x, y: q.y, place: p });
   }
-  if (way) drawWay(g, way, ink); if (S.routing && !far) for (const [k, l] of [["from", "A"], ["to", "B"]]) if (S.route[k]) pin(g, map.project([S.route[k].lon, S.route[k].lat]), l);
+  if (way) drawWay(g, way, ink); if (S.trail) drawTrail(g); if (S.nav && S.me && R && !far) drawAim(g, ink); if (S.routing && !far) for (const [k, l] of [["from", "A"], ["to", "B"]]) if (S.route[k]) pin(g, map.project([S.route[k].lon, S.route[k].lat]), l);
   for (const [s, x, y, al] of names) text(s, x, y, 13, al);
   if (S.spot && !S.routing && !(far && inArea(S.spot.lat, S.spot.lon))) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
 }
@@ -226,7 +226,7 @@ function tap(e) {
   if (map.getZoom() < FAR && l.lng > B.w - 0.5 && l.lng < B.e + 0.5 && l.lat > B.s - 0.5 && l.lat < B.n + 1) return map.fitBounds([[-120.9, 32.4], [-117, 34.6]], { padding: room() }); // from far away the area is a button
   const h = hits.map((h) => ({ ...h, d: Math.hypot(h.x - e.point.x, h.y - e.point.y) })).filter((h) => h.d < 24).sort((a, b) => a.d - b.d)[0];
   if (h?.leg != null) return under(h.leg);
-  if (S.routing) return S.pick && end(S.pick, h?.place ?? { name: h?.buoy?.name ?? spotName(l.lat, l.lng), lat: h?.buoy?.lat ?? l.lat, lon: h?.buoy?.lon ?? l.lng }, true);
+  if (S.nav) return; if (S.routing) return S.pick && end(S.pick, h?.place ?? { name: h?.buoy?.name ?? spotName(l.lat, l.lng), lat: h?.buoy?.lat ?? l.lat, lon: h?.buoy?.lon ?? l.lng }, true);
   if (h?.place) S.spot = h.place;
   else if (h?.buoy) S.spot = { name: h.buoy.name, lat: h.buoy.lat, lon: h.buoy.lon, buoy: h.buoy.id };
   else S.spot = { name: spotName(e.lngLat.lat, e.lngLat.lng), lat: e.lngLat.lat, lon: e.lngLat.lng };
@@ -259,15 +259,16 @@ function hoursOf(p) {
 let hours = [];
 function panel() {
   if (!S.fc) return;
-  document.body.classList.toggle("routing", S.routing);
+  document.body.classList.toggle("routing", S.routing); document.body.classList.toggle("nav", S.nav); $("#close").setAttribute("aria-label", S.nav ? "End navigation" : "Close the route");
   const p = S.spot; if (S.routing) plan(); hours = S.routing ? R?.slots ?? hoursOf(S.route.from ?? S.route.to ?? p) : hoursOf(p);
-  $("#place").textContent = S.routing ? `${S.route.from ? short(S.route.from) : "Start?"} → ${S.route.to ? short(S.route.to) : "destination?"}` : p.name;
+  $("#place").textContent = S.nav ? `To ${S.route.to ? short(S.route.to) : "the destination"}` : S.routing ? `${S.route.from ? short(S.route.from) : "Start?"} → ${S.route.to ? short(S.route.to) : "destination?"}` : p.name;
   const home = store.get("home", null), isHome = home && home.lat === p.lat && home.lon === p.lon;
   $("#startext").textContent = isHome ? "Home spot ✓" : "Set as home spot"; $("#star").setAttribute("aria-label", isHome ? "This is your home spot" : "Set as home spot"); $("#star").setAttribute("aria-pressed", !!isHome); $("#star").style.visibility = inArea(p.lat, p.lon) ? "" : "hidden";
   const tm = $("#time"); tm.max = hours.length - 1; tm.value = Math.round((S.t - hours[0].t) / 36e5);
   strip(); moment(); rest();
 }
 function moment() {
+  $("#go").hidden = !S.routing || !R || !!S.pick; if (S.nav) return navMoment(); $("#go").textContent = "Start"; $("#go").setAttribute("aria-label", "Start navigation");
   if (S.routing) return routeMoment();
   const p = S.spot, v = S.fc.at(S.fc.hour(S.t), p.lat, p.lon), sea = v.wave != null, r = ratingAt(p, S.t), b = $("#badge");
   if (expired()) { b.className = "l3"; b.textContent = "Forecast is over"; $("#why").textContent = "The saved forecast has ended. Update as soon as you have a connection."; }
@@ -294,7 +295,7 @@ const card = (title, main, second, extra) => el("div", { className: "card" }, el
 const from = (d, w = "from") => (d == null ? "" : `${w} ${C.sector(d)} (${Math.round(d)}°)`);
 const OUTSIDE = "There are no wind, wave, tide or warning data here. Tap a spot inside the dashed box.";
 function rest() {
-  if (S.routing) return routeRest();
+  if (S.nav) return navRest(); if (S.routing) return routeRest();
   const p = S.spot, v = S.fc.at(S.fc.hour(S.t), p.lat, p.lon), box = $("#rest"), y = box.scrollTop, out = [];
   if (!inArea(p.lat, p.lon)) return box.replaceChildren(el("p", { className: "note", textContent: OUTSIDE }));
   if (!onLand(p.lat, p.lon)) out.push(entry(p));
@@ -428,7 +429,7 @@ function routeNews() {
 function drawnWay(labels) {
   const q = R.way.map((p) => map.project([p.lon, p.lat])), stops = [];
   for (let i = 1; i < q.length; i++) { const a = q[i - 1], b = q[i], n = Math.min(400, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 16)); for (let k = 0; k <= n; k++) { const x = a.x + ((b.x - a.x) * k) / n, y = a.y + ((b.y - a.y) * k) / n; labels.push([x - 6, y - 6, x + 6, y + 6]); } }
-  const put = [], ends = [q[0], q.at(-1)]; R.now.legs.forEach((l, i) => { if (!i || i === R.now.legs.length - 1) return; const p = map.project([l.lon, l.lat]); if (i === S.leg || ![...put, ...ends].some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 24)) { put.push(p); labels.push([p.x - 12, p.y - 12, p.x + 12, p.y + 12]); stops.push({ x: p.x, y: p.y, l, i }); } });
+  const put = [], ends = [q[0], q.at(-1)]; R.now.legs.forEach((l, i) => { if (S.nav || !i || i === R.now.legs.length - 1) return; const p = map.project([l.lon, l.lat]); if (i === S.leg || ![...put, ...ends].some((o) => Math.hypot(o.x - p.x, o.y - p.y) < 24)) { put.push(p); labels.push([p.x - 12, p.y - 12, p.x + 12, p.y + 12]); stops.push({ x: p.x, y: p.y, l, i }); } });
   for (const p of ends) labels.push([p.x - 12, p.y - 38, p.x + 12, p.y]);
   const s = R.now.legs[S.leg]; return { q, stops, boat: s ? map.project([s.lon, s.lat]) : null };
 }
@@ -440,6 +441,64 @@ function drawWay(g, { q, stops, boat }, ink) {
 function pin(g, { x, y }, letter) {
   g.beginPath(); g.moveTo(x, y); g.lineTo(x - 8, y - 19); g.arc(x, y - 26, 11, Math.PI * 0.75, Math.PI * 0.25); g.closePath(); g.fillStyle = "#0B7A6F"; g.strokeStyle = "#fff"; g.lineWidth = 2; g.lineJoin = "round"; g.fill(); g.stroke();
   g.font = "800 13px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText(letter, x, y - 25.5);
+}
+
+// ---- navigation ---- follows the planned way; the position never leaves this device
+const nmText = (nm) => C.pair(C.both.far(nm)), deg = (d) => `${Math.round(d) % 360}°`, pace = () => (S.fix?.kn >= 1 ? S.fix.kn : S.route.speed);
+let lock = null; const wake = async () => { try { lock = await navigator.wakeLock?.request("screen"); } catch { /* not allowed, the screen may go dark */ } };
+function navigate(on) {
+  if (on && !navigator.geolocation) return alert("This browser can't tell your position.");
+  S.nav = on; S.hold = false; S.leg = null; play(false); store.set("nav", on ? Date.now() : 0); if ($("#panel").classList.contains("open") && innerWidth < 900) $("#grip").click();
+  if (on) { S.t = first(); compass(); wake(); away(); follow = true; locate(); } else { lock?.release().catch(() => {}); lock = null; away(); if (S.me) locate(); }
+  all(); if (!on) view();
+}
+// From here to the same destination.
+function reroute() {
+  if (!S.me || C.miles(S.me, S.route.to) < 0.3) return; if (!inArea(S.me.lat, S.me.lon)) return alert("There is no forecast outside the dashed box.");
+  S.route.from = { name: "My position", ...S.me }; store.set("route", S.route); S.hold = false; all(); centre();
+}
+function centre(zoom = map.getZoom()) { const r = room(); map.easeTo({ center: [S.me.lon, S.me.lat], zoom, offset: [(r.left - r.right) / 2, (r.top - r.bottom) / 2], duration: 600 }); }
+const old = () => S.fix && Date.now() - S.fix.t > 6e4;
+function navMoment() {
+  const b = $("#badge"), g = S.me && R ? C.guide(R.way, S.me) : null, go = $("#go"); b.className = "l9"; go.textContent = "New route"; go.setAttribute("aria-label", "New route from my position"); go.hidden = !g || g.off < 0.2 || g.arrived;
+  if (!g) { b.textContent = "…"; $("#why").textContent = "Looking for your position…"; $("#when").textContent = ""; return; }
+  b.textContent = g.arrived ? "Arrived" : `Steer ${deg(g.steer)} ${C.sector(g.steer)}`;
+  $("#why").textContent = cap([...(old() ? [`the position is from ${C.age(Date.now() - S.fix.t)}`] : []), ...(C.crosses(S.me, g.aim, ground) ? ["land lies on the straight line to the route"] : []), ...C.advice(g, old() ? null : S.fix?.kn, S.fix?.cog, plan.danger.passes)]);
+  const kn = S.fix?.kn, eta = Date.now() + (g.left / pace()) * 36e5;
+  $("#when").replaceChildren(el("span", { textContent: kn == null ? "Speed unknown" : C.pair(C.both.slow(kn)) }), el("span", { textContent: g.arrived ? "" : `${nmText(g.left)}, arrive ${clock(eta, Date.now())}` }));
+}
+let ahead = null;
+function navRest() {
+  const box = $("#rest"), y = box.scrollTop, out = [];
+  if (!S.me || !R) return box.replaceChildren();
+  const g = C.guide(R.way, S.me), v = S.fix ?? {}, now = Date.now(), at = (nm) => clock(now + ((nm - g.nm) / pace()) * 36e5, now), cards = el("div", { className: "cards" });
+  cards.append(card("Steer", `${deg(g.steer)} ${C.sector(g.steer)}`, `${deg(g.steer - C.declination(S.me.lat, S.me.lon) + 360)} on a magnetic compass`), card("Your course", v.cog == null ? "–" : `${deg(v.cog)} ${C.sector(v.cog)}`, v.cog == null ? "from 1 kn on" : "over ground"),
+    card("Speed", ...(v.kn == null ? ["–"] : C.both.slow(v.kn)), "over ground"), card("Still to go", ...C.both.far(g.left)), card("Arrival", clock(now + (g.left / pace()) * 36e5, now), `in ${lasts(g.left / pace())}`, v.kn >= 1 ? "at your speed now" : "at the planned boat speed"), card("Beside the route", ...C.both.far(g.off), g.off < 0.05 ? "" : g.right ? "on its right side" : "on its left side"));
+  if (g.turn) cards.append(card("Next turn", ...C.both.far(g.turn.nm), `${g.turn.by < 0 ? "left" : "right"} to ${deg(g.turn.to)}`));
+  // The rest of the trip with the forecast, once a minute.
+  const key = `${Math.floor(now / 6e4)} ${g.i} ${S.fc.made}`; if (ahead?.key !== key) ahead = { key, v: g.arrived ? null : C.voyage(C.stops([S.me, ...R.way.slice(g.i)], pace()), now, S.fc.end, (s, t) => ({ v: S.fc.at(S.fc.hour(t), s.lat, s.lon), warnings: warningsAt(s, t) }), S.limits) };
+  out.push(el("h3", { textContent: "Now" }), cards); const w = ahead.v;
+  if (w) out.push(el("h3", { textContent: "Forecast for the rest of the trip" }), el("p", { className: "l" + w.level }, el("b", { textContent: `${MARK[w.level]} ${WORD[w.level]}` })), el("p", { className: "note", textContent: cap(w.why) + "." }));
+  const led = plan.danger.passes.filter((p) => p.to > g.nm); if (led.length) out.push(el("h3", { textContent: "Lanes and restricted areas ahead" }), ...led.map((p) => rule(p.a, p.from <= g.nm ? "you are in it" : `about ${at(p.from)}, in ${nmText(p.from - g.nm)}`, p.side && `Ships come ${p.side}.`)));
+  out.push(el("p", { className: "note", textContent: "A help, not a chart plotter: it knows no buoys, rocks close to the shore or other boats. Keep a lookout and use the nautical chart. Directions are true, not magnetic. Keep this page open: in the background or with the screen off, a website gets no position." }));
+  box.replaceChildren(...out); box.scrollTop = y;
+}
+function drawAim(g, ink) {
+  const { aim, arrived } = C.guide(R.way, S.me); if (arrived) return; const a = map.project([S.me.lon, S.me.lat]), b = map.project([aim.lon, aim.lat]), path = () => { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); };
+  g.save(); g.lineCap = "round"; g.setLineDash([2, 9]); path(); g.strokeStyle = "#fff"; g.lineWidth = 8; g.stroke(); path(); g.strokeStyle = "#1769E0"; g.lineWidth = 4.5; g.stroke(); g.restore();
+  g.beginPath(); g.arc(b.x, b.y, 7, 0, 7); g.fillStyle = "#fff"; g.fill(); g.strokeStyle = "#1769E0"; g.lineWidth = 4; g.stroke();
+}
+// ---- where the boat has been ---- a red line, kept for 7 days
+let kept = 0; const keep = () => { kept = Date.now(); store.set("track", S.track); };
+function mark(acc) {
+  const last = S.track.at(-1); if (!C.moved(last, S.me, acc)) return; S.track.push([+S.me.lat.toFixed(5), +S.me.lon.toFixed(5), Math.round(Date.now() / 1000)]);
+  if (S.track.length > 20000) S.track.splice(0, 1000); if (Date.now() - kept > 2e4) keep();
+}
+function drawTrail(g) {
+  const o = map.project([0, 0]), k = map.project([1, 0]).x - o.x, r = (k * 180) / Math.PI, p = S.track, path = new Path2D(); let x0, y0, open = false; if (!p.length) return;
+  for (let i = 0; i < p.length; i++) { const x = o.x + p[i][1] * k, y = o.y - my(p[i][0]) * r; if (!i || !C.joined(p[i - 1], p[i])) { if (open) path.lineTo(x0, y0); path.moveTo(x, y); open = true; } else if (i < p.length - 1 && Math.abs(x - x0) + Math.abs(y - y0) < 2) continue; else path.lineTo(x, y); x0 = x; y0 = y; }
+  if (S.me && S.fix && C.joined(p.at(-1), [S.me.lat, S.me.lon, S.fix.t / 1000])) { const q = map.project([S.me.lon, S.me.lat]); path.lineTo(q.x, q.y); }
+  g.save(); g.lineJoin = g.lineCap = "round"; g.strokeStyle = "#fff"; g.lineWidth = 6; g.stroke(path); g.strokeStyle = "#E0141E"; g.lineWidth = 3.5; g.stroke(path); g.restore();
 }
 
 // ---- controls ----
@@ -524,13 +583,15 @@ async function setup() {
   out.push(await chartBox());
   const lanes = el("input", { type: "checkbox", checked: S.lanes }); lanes.onchange = () => { S.lanes = lanes.checked; store.set("lanes", S.lanes); drawOver(); };
   out.push(el("h3", { textContent: "Map" }), el("label", { className: "check" }, lanes, el("span", { textContent: "Shipping lanes and restricted areas" })), el("p", { className: "note", textContent: "Arrows: where the ships go. Hatched: only with permission. Dashed: may be closed, ask first. Dotted: passing is fine. Black squares: oil platforms. The nautical chart shows its own. The route check always knows them." }));
+  const trail = el("input", { type: "checkbox", checked: S.trail }), wipe = el("button", { textContent: "Delete the red line", disabled: !S.track.length }); trail.onchange = () => { S.trail = trail.checked; store.set("trail", S.trail); drawOver(); }; wipe.onclick = () => { S.track = []; keep(); wipe.disabled = true; drawOver(); };
+  out.push(el("label", { className: "check" }, trail, el("span", { textContent: "Where I have been (red line)" })), el("p", { className: "note", textContent: "Drawn while your position is shown and this page is open. Kept for 7 days, only on this device." }), wipe);
   const th = el("select", {}, ...[["auto", "Same as the device"], ["light", "Light"], ["dark", "Dark"]].map(([v, t]) => el("option", { value: v, textContent: t, selected: S.theme === v })));
   th.setAttribute("aria-label", "Appearance"); th.onchange = () => { S.theme = th.value; store.set("theme", S.theme); look(); restyle(); all(); };
   out.push(el("h3", { textContent: "Appearance" }), th, el("h3", { textContent: "Where the data comes from" }));
   const run = S.fc?.head.runs ?? {}, t = (x) => (x ? `${C.dayText(Date.parse(x))}, ${C.timeText(Date.parse(x))}` : "not available");
   out.push(el("ul", {}, ...[`Wind: NOAA HRRR (${t(run.wind)}), after 48 h NBM (${t(run.wind_later)})`, `Waves: NOAA coastal wave models (${t(run.waves_lox)} and ${t(run.waves_sgx)}), further out GFS wave (${t(run.waves)})`, `Currents: NOAA West Coast model (${t(run.currents)})`,
     "Measurements: National Data Buoy Center. Tides: NOAA CO-OPS. Warnings: National Weather Service", "Shipping lanes and restricted areas: NOAA charts and federal rules (33 CFR) of December 2026. New closures are only in the Local Notice to Mariners and on VHF 16", "Depths: NOAA NCEI. Coastline: OpenStreetMap contributors"].map((x) => el("li", { className: "note", textContent: x }))),
-    el("p", { className: "note", textContent: "Your position, compass, home spot and limits stay on this device." }));
+    el("p", { className: "note", textContent: "Your position, compass, red line, home spot and limits stay on this device." }));
   box.replaceChildren(...out);
 }
 let loading = null;
@@ -579,18 +640,24 @@ $("#time").oninput = (e) => { play(false); setTime(hours[0].t + e.target.value *
 $("#play").onclick = () => play(!S.playing);
 $("#now").onclick = () => { play(false); setTime(first()); };
 $("#star").onclick = () => { store.set("home", { name: S.spot.name, lat: S.spot.lat, lon: S.spot.lon }); panel(); };
-$("#close").onclick = () => routing(false);
+$("#close").onclick = () => (S.nav ? navigate(false) : routing(false)); $("#go").onclick = () => (S.nav ? reroute() : navigate(true));
 // Position and compass: from the first tap on, and only while the page is looked at.
 let watch = null, follow = false;
+function motion(c, t) { // speed and course made good; browsers without them get the speed from the last position
+  const o = S.fix, dt = o ? (t - o.t) / 36e5 : 0, kn = c.speed ?? null, raw = kn != null ? kn * 1.94384 : o?.at && dt > 5e-4 && dt < 0.02 ? C.miles(o.at, S.me) / dt : null;
+  const v = raw == null ? (o && t - o.t < 6e4 ? o.kn : null) : o?.kn == null || t - o.t > 6e4 ? raw : o.kn + (raw - o.kn) * 0.4;
+  return { t, at: S.me, kn: v, cog: !(v >= 1) ? null : c.heading != null && !isNaN(c.heading) ? c.heading : o?.at && C.miles(o.at, S.me) > 0.005 ? C.course(o.at, S.me) : o?.cog ?? null };
+}
 function locate() {
   watch ??= navigator.geolocation.watchPosition(({ coords: c }) => {
-    S.me = { lat: c.latitude, lon: c.longitude };
-    if (follow) {
+    S.me = { lat: c.latitude, lon: c.longitude }; S.fix = motion(c, Date.now()); mark(c.accuracy);
+    if (S.nav) { if (follow) { follow = false; S.hold = false; centre(Math.max(11, map.getZoom())); } else if (!S.hold && !map.isZooming()) centre(); moment(); if ($("#panel").classList.contains("open") || innerWidth >= 900) rest(); }
+    else if (follow) {
       follow = false; if (!S.routing) S.spot = { name: "My position", ...S.me }; map.easeTo({ center: [c.longitude, c.latitude], zoom: Math.max(9, map.getZoom()) }); panel();
       if (!inArea(c.latitude, c.longitude)) alert("You are outside the forecast area (the dashed box).");
     } else if (!S.routing && S.spot.name === "My position" && C.miles(S.spot, S.me) > 0.1) { S.spot = { name: "My position", ...S.me }; panel(); }
     drawOver();
-  }, () => { if (follow) alert("Your position isn't available. Allow location access in the browser and try again."); follow = false; away(); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+  }, (e) => { if (S.nav && e.code !== 1) return; if (follow) alert("Your position isn't available. Allow location access in the browser and try again."); follow = false; away(); if (S.nav) navigate(false); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: S.nav ? 2000 : 60000 });
 }
 function away() { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; }
 function turn(e) {
@@ -604,12 +671,13 @@ function compass() {
   if (DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().then((r) => r === "granted" && on()).catch(() => {}); else on(); // iPhones ask
 }
 $("#here").onclick = () => { if (!navigator.geolocation) return; compass(); follow = true; away(); locate(); };
-document.addEventListener("visibilitychange", () => { if (document.hidden) away(); else if (S.me) locate(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { away(); keep(); } else { if (S.me || S.nav) locate(); if (S.nav) wake(); } });
 addEventListener("resize", () => { map?.setMinZoom(least()); legend(); if (S.fc) { strip(); sheet(); } });
 new ResizeObserver(() => { if (S.fc && !$("#panel").classList.contains("open")) sheet(); }).observe($("#top"));
 addEventListener("online", update);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.fc) { all(); if (Date.now() - (S.obs ? Date.parse(S.obs.made) : 0) > 15 * 6e4) update(); } });
-setInterval(() => { if (!document.hidden) { ageLine(); if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);
+setInterval(() => { if (!document.hidden) { ageLine(); if (S.nav && S.fc) { if (S.t < first()) all(); else moment(); } if (navigator.onLine && S.obs && Date.now() - Date.parse(S.obs.made) > 30 * 6e4) update(); } }, 6e4);
 const [geo, roads, names, depth, areas] = await Promise.all([fetch("map.json").then((r) => r.json()), fetch("roads.bin").then((r) => r.arrayBuffer()), fetch("names.json").then((r) => r.json()), fetch("depth.bin").then((r) => r.arrayBuffer()).catch(() => null), fetch("areas.json").then((r) => r.json())]);
 S.geo = geo; S.detail = C.shapes(roads); S.names = names.filter((n) => !C.PLACES.some((p) => p.name === n[0])); if (depth) S.depth = new C.Depth(depth); S.areas = new C.Areas(areas);
 landPath(); ground = C.landIndex(S.geo.land.features); await saved(); makeMap(); all(); update();
+if (Date.now() - store.get("nav", 0) < 18 * 36e5) { routing(true); if (R && !S.pick) navigate(true); else routing(false); } // the page was closed or thrown out under way

@@ -60,6 +60,28 @@ class ShotsTest {
         val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); scroll(q.get().window.decorView)!!.scrollTo(0, 2600); settle(4); shot(q.get(), "$theme-l7settings"); q.pause().stop().destroy(); s.stop(0)
     }
     private fun scroll(v: View): android.widget.ScrollView? = if (v is android.widget.ScrollView) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { scroll(v.getChildAt(it)) } else null
+    /** A simulated trip: along the route with a detour, then off it, a new route, and the end from the notification. */
+    private fun sail(theme: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Prefs.spot(c, "from", PLACES[3]); Prefs.spot(c, "to", PLACES[12]); Sea.zoom = 0.0; Trail.clear(c)
+        shadowOf(c as android.app.Application).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS)
+        val gps = shadowOf(c.getSystemService(android.location.LocationManager::class.java)); gps.setProviderEnabled("gps", true); var t = System.currentTimeMillis() - 325_000
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        fun at(lat: Double, lon: Double, kn: Double, head: Float) { t += 2100; gps.simulateLocation(android.location.Location("gps").apply { latitude = lat; longitude = lon; speed = (kn / 1.94384).toFloat(); bearing = head; accuracy = 6f; time = t; elapsedRealtimeNanos = t * 1_000_000 }); shadowOf(Looper.getMainLooper()).idle() }
+        fun says(n: String) = println("$theme $n: " + texts(root).filter { it.length > 3 }.take(12))
+        fun tap(d: String) { (find(root, d) ?: error("no $d")).performClick(); settle(20) }
+        val sea = sea(root)!!; sea.onTap(PLACES[3]); settle(4); if (find(root, "Route to here") == null) tap("Show more or less"); tap("Route from here"); if (theme != "wide") tap("Show more or less"); shot(m, "$theme-n1route"); says("route")
+        tap("Start navigation"); println("service: " + shadowOf(c as android.app.Application).peekNextStartedService()); val service = Robolectric.buildService(Sailing::class.java).create().startCommand(0, 1); says("start")
+        var lat = 33.956; var lon = -118.472; for (i in 0 until 150) { lat -= .0011; lon -= if (i < 50) .0009 else -.0004 + Math.sin(i / 8.0) * .0012; at(lat, lon, 5.4, if (i < 50) 214f else 180f) }; settle(6); says("under way"); shot(m, "$theme-n2nav"); println("points ${Trail.marks.size}")
+        val n = shadowOf(c.getSystemService(android.app.NotificationManager::class.java)).allNotifications.first(); println("notification: ${n.extras.getCharSequence("android.title")} | ${n.extras.getCharSequence("android.text")} | ${n.actions.map { it.title }}")
+        if (theme != "wide") tap("Show more or less"); shot(m, "$theme-n3panel"); scroll(root)!!.scrollTo(0, 1500); settle(3); shot(m, "$theme-n4panel"); if (theme != "wide") tap("Show more or less")
+        tap("New route from my position"); says("new route"); shot(m, "$theme-n5new"); at(33.3525, -118.3125, 3.0, 120f); settle(4); says("arrived"); service.withIntent(android.content.Intent(c, Sailing::class.java).setAction("end")).startCommand(0, 2); settle(20); says("ended"); shot(m, "$theme-n6ended"); assertTrue(!Nav.on); tap("Close the route")
+        a.pause().stop().destroy(); s.stop(0)
+    }
+    @Test fun darkSail() = sail("dark")
+    @Test fun lightSail() = sail("light")
+    @Test @Config(sdk = [36], qualifiers = "w1280dp-h800dp-land-xhdpi") fun wideSail() = sail("wide")
     @Test fun darkLanes() = lanes("dark")
     @Test fun lightLanes() = lanes("light")
     @Test fun darkRoute() = way("dark")

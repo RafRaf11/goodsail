@@ -108,4 +108,31 @@ class CoreTest {
         like(0.0, f(0.0, 0.0)); like(270.0, f(90.0, 0.0)); like(90.0, f(270.0, 45.0)); like(160.0, f(200.0, 90.0)); like(330.0, f(30.0, 60.0)); like(90.0, f(0.0, 0.0, 90)); like(270.0, f(0.0, 0.0, 270))
         like(0.0, swing(350.0, 10.0, .5)); like(5.0, swing(10.0, 350.0, .25)); like(180.0, swing(90.0, 180.0, 1.0))
     }
+
+    // ---- navigation ----
+    private val corner = listOf(Point(33.0, -119.0), Point(33.5, -119.0), Point(33.5, -118.4))   // 30 miles north, then 30 east
+    @Test fun navigationAlongTheWay() {
+        val all = long(corner); fun at(a: Double, o: Double) = guide(corner, Point(a, o))
+        var g = at(33.1, -119.0); assertEquals(0.0, g.steer, 1e-6); assertEquals(0.0, g.off, 1e-6); assertEquals(6.0, g.nm, .02); assertEquals(all - 6, g.left, .02); assertEquals(24.0, g.turn!!.nm, .03); assertEquals(90.0, g.turn!!.by, .5); assertEquals(1, g.i); assertTrue(!g.arrived)
+        g = at(33.1, -118.98); assertEquals(1.0, g.off, .01); assertTrue(g.right); assertEquals(341.5, g.steer, .5)
+        g = at(33.1, -119.02); assertTrue(!g.right); assertEquals(18.5, g.steer, .5)
+        g = at(33.499, -119.0); assertEquals(2, g.i); assertEquals(90.0, g.steer, 8.0); assertNull(g.turn); assertEquals(30.0, g.left, .1)
+        g = at(33.45, -118.7); assertEquals(2, g.i); assertTrue(g.right); assertEquals(3.0, g.off, .01)
+        g = at(33.5, -118.401); assertTrue(g.arrived); assertEquals(all, g.nm, .1); g = at(32.9, -119.0); assertEquals(0.0, g.nm, 1e-6); assertEquals(6.0, g.off, .01); assertEquals(0.0, g.steer, 1e-6)
+        val wall = { a: Double, _: Double -> a > 33.2 && a < 33.21 }; assertTrue(crosses(corner[0], corner[1], wall)); assertTrue(!crosses(corner[1], corner[2], wall)); assertTrue(!crosses(Point(33.209, -119.0), corner[1], wall))
+        assertEquals(20.0, bend(350.0, 10.0), 1e-9); assertEquals(-20.0, bend(10.0, 350.0), 1e-9)
+    }
+    @Test fun whatNavigationSays() {
+        val g = guide(corner, Point(33.1, -119.0)); val a = zones.first().let { Area("lane", "Lane", "", "", it.rings, emptyList(), null) }
+        fun lane(from: Double, to: Double) = listOf(Pass(a, from, to, "from the left"))
+        assertEquals(listOf("in 24 nm · 44 km turn right to 90°"), advice(g, 5.0, 2.0)); assertEquals("turn 30° to the left", advice(g, 5.0, 31.0)[0]); assertEquals(1, advice(g, .4, 90.0).size); assertEquals(1, advice(g, null, null).size)
+        assertEquals("in 0.5 nm · 0.9 km: Lane, ships come from the left", advice(g, 5.0, 0.0, lane(6.5, 7.5))[0]); assertEquals("now in: Lane, ships come from the left", advice(g, 5.0, 0.0, lane(5.0, 7.5))[0]); assertEquals(1, advice(g, 5.0, 0.0, lane(8.0, 9.0)).size)
+        assertEquals("1.0 nm · 1.9 km right of the route", advice(guide(corner, Point(33.1, -118.98)), 5.0, 340.0)[0]); assertEquals(listOf("you have arrived"), advice(guide(corner, corner[2]), 5.0, 0.0))
+    }
+    @Test fun whereTheBoatHasBeen() {
+        val a = Mark(33.0, -119.0, 1000)
+        fun p(m: Double) = Point(33 + m / 111120, -119.0)
+        assertTrue(moved(null, p(0.0))); assertTrue(!moved(a, p(10.0))); assertTrue(moved(a, p(30.0))); assertTrue(!moved(a, p(30.0), 40.0)); assertTrue(!moved(a, p(900.0), 80.0))
+        assertTrue(joined(a, Mark(33.1, -119.0, 1500))); assertTrue(!joined(a, Mark(33.1, -119.0, 9000))); assertTrue(joined(a, Mark(33.001, -119.0, 9000)))
+    }
 }

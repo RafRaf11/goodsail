@@ -111,6 +111,9 @@ object Store {
     fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l).there(geo(c).areasAt(s)) } ?: Rating(NONE, listOf("no forecast"))
     fun first(now: Long = System.currentTimeMillis()): Long { val f = fc ?: return 0; return if (now > f.end) f.start else maxOf(f.start, now / HOUR * HOUR) }
     fun hours(c: Context, s: Spot, l: Limits): List<Slot> { val f = fc ?: return emptyList(); return (first()..f.end step HOUR).map { Slot(it, f.at(f.hour(it), s.lat, s.lon), rating(c, s, it, l).level, daylight(it, s.lat, s.lon)) } }
+    /** The forecast for the rest of a trip, leaving now. */
+    fun ahead(c: Context, way: List<Point>, speed: Double, l: Limits, now: Long): Voyage? { val f = fc ?: return null; val z = geo(c).zones
+        return voyage(stops(way, speed), now, f.end, { s, x -> val own = z.filter { it.has(s.lon, s.lat) }.map { it.id }; f.at(f.hour(x), s.lat, s.lon) to warnings.orEmpty().filter { w -> w.activeAt(x) && w.zones.any { it in own } } }, l) }
     /** Null without a forecast or when both ends are the same. [old] saves looking for the same way again. */
     fun plan(c: Context, a: Spot, b: Spot, speed: Double, l: Limits, old: Plan?): Plan? {
         val f = fc ?: return null; val g = geo(c); if (miles(a.lat, a.lon, b.lat, b.lon) < .3) return null

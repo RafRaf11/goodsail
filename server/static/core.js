@@ -340,6 +340,37 @@ export function voyage(list, dep, end, at, limits, danger = { land: 0, shallow: 
 // The best departure: good before caution before no rating before bad, then daylight, then close to the chosen time. slots: [{ t, level, day }]
 export const best = (slots, t) => slots.reduce((a, b) => { const k = (x) => [ORDER[x.level], x.day ? 0 : 1, Math.abs(x.t - t)], p = k(a), q = k(b), i = p.findIndex((v, n) => v !== q[n]); return i >= 0 && q[i] < p[i] ? b : a; });
 
+// ---- navigation ---- same rules and numbers as in the app's Core.kt
+const BY = 0.1; // miles: this close, a corner or the destination counts as reached
+// Where a boat at p is on the way and what to steer. nm: miles behind it, left: miles to go, off: miles beside the way, right: on its right side.
+export function guide(way, p) {
+  const k = Math.cos((p.lat * Math.PI) / 180), foot = (i) => {
+    const a = way[i - 1], b = way[i], x = (b.lon - a.lon) * k, y = b.lat - a.lat, u = (p.lon - a.lon) * k, v = p.lat - a.lat, n = x * x + y * y, f = n ? Math.min(1, Math.max(0, (u * x + v * y) / n)) : 0;
+    return { i, lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f, off: Math.hypot(u - f * x, v - f * y) * 60, right: x * v - y * u < 0 };
+  };
+  const last = way.length - 1; let at = foot(1); for (let i = 2; i <= last; i++) { const f = foot(i); if (f.off < at.off) at = f; }
+  while (at.i < last && miles(p, way[at.i]) < BY) at = foot(at.i + 1);
+  // Aims at the next corner, or back to the way when the boat is beside it. Never past the corner: that could be over land.
+  const next = way[at.i], d = miles(at, next), ahead = Math.max(0.5, 3 * at.off), f = d > ahead ? ahead / d : 1, aim = { lat: at.lat + (next.lat - at.lat) * f, lon: at.lon + (next.lon - at.lon) * f };
+  const rest = long(way.slice(at.i)), turn = at.i < last ? { nm: miles(p, next), to: course(next, way[at.i + 1]), by: bend(course(way[at.i - 1], next), course(next, way[at.i + 1])) } : null;
+  return { i: at.i, off: at.off, right: at.right, aim, steer: course(p, aim), turn, left: miles(p, aim) + miles(aim, next) + rest, nm: long(way) - d - rest, arrived: miles(p, way[last]) < BY };
+}
+// Is there land on the straight line? The first steps don't count: at a dock the map is often a little off.
+export function crosses(a, b, land) { const nm = miles(a, b); for (let d = 0.1; d < nm; d += 0.05) if (land(a.lon + ((b.lon - a.lon) * d) / nm, a.lat + ((b.lat - a.lat) * d) / nm)) return true; return false; }
+// From one direction to another: -180 to 180, positive is to the right.
+export const bend = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;
+// What to know now, the most urgent first. kn and cog: speed and course made good, null when unknown.
+export function advice(g, kn, cog, passes = []) {
+  if (g.arrived) return ["you have arrived"]; const out = [], t = cog == null || kn == null || kn < 1 ? 0 : bend(cog, g.steer), way = (d) => (d < 0 ? "left" : "right"), far = (nm) => pair(both.far(nm)), deg = (d) => `${Math.round(d) % 360}°`;
+  if (Math.abs(t) > 10) out.push(`turn ${Math.round(Math.abs(t) / 5) * 5}° to the ${way(t)}`);
+  if (g.off > BY) out.push(`${far(g.off)} ${g.right ? "right" : "left"} of the route`);
+  const l = passes.find((x) => x.a.k !== "zone" && x.to > g.nm && x.from - g.nm < 1); if (l) out.push(`${l.from - g.nm < 0.05 ? "now in" : `in ${far(l.from - g.nm)}`}: ${l.a.n}${l.side ? `, ships come ${l.side}` : ""}`);
+  out.push(g.turn ? `in ${far(g.turn.nm)} turn ${way(g.turn.by)} to ${deg(g.turn.to)}` : "then straight to the destination"); return out;
+}
+// The line of where the boat has been: points [lat, lon, seconds]. A new one after 20 m; no line over a long gap.
+export const moved = (a, p, acc = 0) => acc <= 50 && (!a || miles({ lat: a[0], lon: a[1] }, p) * 1852 > Math.max(20, acc));
+export const joined = (a, b) => b[2] - a[2] < 600 || miles({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }) < 0.3;
+
 // ---- roads and lakes ---- reads roads.bin, see tools/build_detail.py
 export function shapes(buf) {
   const b = new Uint8Array(buf), features = [];
