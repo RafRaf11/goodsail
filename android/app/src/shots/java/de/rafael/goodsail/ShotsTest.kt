@@ -169,6 +169,19 @@ class ShotsTest {
         val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(6); val w = q.get().window.decorView; val box = scroll(w)!!; (find(w, tr("Keep GPS on in the background", "GPS im Hintergrund anlassen")) ?: error("no switch")).let { v -> var y = 0; var p: View = v; while (p !== box) { y += p.top; p = p.parent as View }; box.scrollTo(0, y - 500) }; settle(4); shot(q.get(), "$theme-u7settings"); q.pause().stop().destroy()
         Sea.ruler = null; Lang.choose(c, ""); s.stop(0)
     }
+    /** The red line as a file: two trips to choose from, then Android asks where and the file is written. */
+    private fun keeping(theme: String, lang: String) {
+        Prefs.set(c, "ui", theme); Lang.choose(c, lang); Trail.clear(c); val app = shadowOf(c as android.app.Application); while (app.nextStartedService != null) { }; val now = System.currentTimeMillis()
+        for ((h, lat) in listOf(50 to 33.36, 6 to 33.60)) for (i in 0..200) Trail.add(c, Point(lat - i * .001, -118.30 + Math.sin(i / 9.0) * .01), now - h * 3_600_000L + i * 60_000L, 5.0)
+        val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(8); val w = q.get().window.decorView; val box = scroll(w)!!; val b = find(w, tr("Save the red line as a file (GPX)", "Rote Linie als Datei speichern (GPX)")) ?: error("no button in ${texts(w)}")
+        var y = 0; var p: View = b; while (p !== box) { y += p.top; p = p.parent as View }; box.scrollTo(0, y - 900); settle(4); shot(q.get(), "$theme-f1settings")
+        fun press(i: Int): android.content.Intent { b.performClick(); settle(3); val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()!!; val v = d.window!!.decorView; val o = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(o)); File("build/shots/$theme-f2ask.png").outputStream().use { x -> o.compress(Bitmap.CompressFormat.PNG, 90, x) }; println("$theme asks: ${texts(v)}"); d.listView.performItemClick(null, i, i.toLong()); settle(2); return shadowOf(q.get()).nextStartedActivityForResult.intent }
+        for ((i, points) in listOf(0 to 201, 2 to 402)) { val n = press(i); val to = android.net.Uri.parse("content://test/$i"); val out = java.io.ByteArrayOutputStream(); shadowOf(c.contentResolver).registerOutputStream(to, out); shadowOf(q.get()).receiveResult(n, android.app.Activity.RESULT_OK, android.content.Intent().setData(to)); settle(8)
+            val x = out.toString(); println("$theme ${n.getStringExtra(android.content.Intent.EXTRA_TITLE)}: ${x.length} letters, ${org.robolectric.shadows.ShadowToast.getTextOfLatestToast()}"); assertTrue(Regex("<trkpt").findAll(x).count() == points && x.endsWith("</gpx>\n")) }
+        q.pause().stop().destroy(); Trail.clear(c); Lang.choose(c, "")
+    }
+    @Test fun keepDark() = keeping("dark", "de")
+    @Test fun keepLight() = keeping("light", "en")
     @Test fun rulerDark() = ruling("dark", "de")
     @Test fun rulerLight() = ruling("light", "en")
     @Test @Config(sdk = [36], qualifiers = "w780dp-h360dp-land-xxhdpi") fun rulerSide() = ruling("light-side", "en")

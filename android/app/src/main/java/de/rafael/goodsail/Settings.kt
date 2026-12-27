@@ -2,7 +2,10 @@ package de.rafael.goodsail
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -13,12 +16,13 @@ import android.view.Gravity
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Toast
 import kotlin.math.round
 
 class SettingsActivity : Activity() {
     private lateinit var page: SettingsPage
     private var symbols = false
-    override fun onCreate(b: Bundle?) { super.onCreate(b); page = SettingsPage(this, "Goodsail") { groups() }; page.show(); if (phone) Thread { Maps.load(applicationContext) }.start() }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); wanted = b?.getInt("trip") ?: 0; page = SettingsPage(this, "Goodsail") { groups() }; page.show(); if (phone) Thread { Maps.load(applicationContext) }.start() }
     private val phone get() = resources.configuration.smallestScreenWidthDp < 600
     private var shown = ""; private val maps: () -> Unit = { val k = "${Maps.busy?.id} ${Maps.sections.map { it.id to it.done }}"; if (k != shown) { shown = k; page.fill() } else percent?.text = working() }
     private var percent: android.widget.TextView? = null
@@ -26,6 +30,25 @@ class SettingsActivity : Activity() {
     override fun onStart() { super.onStart(); if (phone) Maps.listeners += maps }
     override fun onStop() { super.onStop(); Maps.listeners -= maps }
     override fun onRequestPermissionsResult(c: Int, p: Array<String>, r: IntArray) = page.fill()
+
+    /** Which trip is being saved while Android asks where: when it began, or 0 for all of them. */
+    private var wanted = 0
+    private fun chosen() = trips(Trail.marks).let { all -> if (wanted == 0) all else all.filter { it.from == wanted } }
+    private fun export() { val all = trips(Trail.marks).reversed()   // the newest first
+        fun ask(t: Trip?) { wanted = t?.from ?: 0; val name = if (t != null) t.day else "${all.last().day}_${all.first().day}"
+            try { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/gpx+xml").putExtra(Intent.EXTRA_TITLE, "goodsail-$name.gpx"), 7) }
+            catch (e: ActivityNotFoundException) { say(tr("This device has no app to save files with.", "Auf diesem Gerät gibt es keine App zum Speichern von Dateien.")) } }
+        if (all.size == 1) return ask(all[0])
+        val names = all.map { "${it.title}\n${Both.far(it.nm)}" } + tr("Everything in one file", "Alles in einer Datei")
+        AlertDialog.Builder(this).setTitle(tr("Which trip?", "Welche Fahrt?")).setItems(names.toTypedArray()) { _, i -> ask(all.getOrNull(i)) }.setNegativeButton(tr("Cancel", "Abbrechen"), null).show()
+    }
+    private fun say(s: String) = Toast.makeText(applicationContext, s, Toast.LENGTH_LONG).show()
+    override fun onSaveInstanceState(b: Bundle) { super.onSaveInstanceState(b); b.putInt("trip", wanted) }
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) { super.onActivityResult(code, result, data); val to = data?.data; if (code != 7 || result != RESULT_OK || to == null) return
+        Trail.load(this); val text = gpx(chosen())   // the list belongs to the main thread, writing to the cloud may take a while
+        Thread { val ok = try { contentResolver.openOutputStream(to, "wt")!!.use { it.write(text.toByteArray()) }; true } catch (e: Exception) { false }
+            runOnUiThread { say(if (ok) tr("The red line is saved.", "Die rote Linie ist gespeichert.") else tr("Saving didn't work. Try another folder.", "Speichern hat nicht geklappt. Versuche einen anderen Ordner.")) } }.start()
+    }
 
     private fun SettingsPage.groups() {
         val a = this@SettingsActivity; val l = Prefs.limits(a); val home = Prefs.home(a); val chart = Store.geo(a).chart
@@ -50,6 +73,10 @@ class SettingsActivity : Activity() {
         else button(tr("What the symbols mean", "Was die Zeichen bedeuten")) { symbols = true; fill() }
         toggle(tr("Where I have been (red line)", "Wo ich war (rote Linie)"), tr("Drawn while the app shows your position, and in the background during navigation or with the switch below. Kept for 7 days, only on this device.", "Wird gezeichnet, solange die App deine Position zeigt, und im Hintergrund während der Navigation oder mit dem Schalter darunter. Bleibt 7 Tage, nur auf diesem Gerät."), "trail"); Trail.load(a)
         switch(tr("Keep GPS on in the background", "GPS im Hintergrund anlassen"), tr("The red line goes on with the screen off or in another app, until you press Stop in the notification. The position button on the map starts it again. Needs more battery.", "Die rote Linie läuft bei ausgeschaltetem Bildschirm und in anderen Apps weiter, bis du in der Benachrichtigung auf Anhalten tippst. Der Positionsknopf auf der Karte startet sie wieder. Braucht mehr Akku."), Prefs.get(a, "behind", "") == "yes") { Prefs.set(a, "behind", if (it) "yes" else "no"); if (it) Prefs.set(a, "rec", "yes") else Nav.rest(a) }
+        if (trips(Trail.marks).isNotEmpty()) {
+            button(tr("Save the red line as a file (GPX)", "Rote Linie als Datei speichern (GPX)")) { export() }
+            note(tr("To keep a trip for longer. OpenCPN, Google Earth and many sports apps open the file. It contains your positions with times.", "Um eine Fahrt länger zu behalten. OpenCPN, Google Earth und viele Sport-Apps öffnen die Datei. Sie enthält deine Positionen mit Uhrzeit."))
+        }
         if (Trail.marks.isNotEmpty()) button(tr("Delete the red line", "Rote Linie löschen"), false, Palette.red) { Trail.clear(a); fill() }
 
         val f = Store.fc

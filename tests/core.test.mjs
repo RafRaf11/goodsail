@@ -100,6 +100,12 @@ test("the line of where the boat has been", () => {
   const a = [33, -119, 1000], p = (m) => ({ lat: 33 + m / 111120, lon: -119 }); assert.equal(C.moved(null, p(0)), true); assert.equal(C.moved(a, p(10)), false); assert.equal(C.moved(a, p(30)), true); assert.equal(C.moved(a, p(30), 40), false); assert.equal(C.moved(a, p(900), 80), false);
   assert.equal(C.joined(a, [33.1, -119, 1500]), true); assert.equal(C.joined(a, [33.1, -119, 9000]), false); assert.equal(C.joined(a, [33.001, -119, 9000]), true);
 });
+test("the red line as a file", () => {
+  const day = 1798300800, m = (h, lat) => [lat, -118.5, day + h * 3600]; // 26 Dec 2026, 8:00 in California
+  const all = [m(0, 33), m(0.1, 33.01), m(1, 33.1), m(1.1, 33.11), m(9, 33.11), m(9.1, 33.12), m(30, 33.5)], list = C.trips(all);
+  assert.deepEqual(list.map((t) => t.parts.map((p) => p.length)), [[2, 2], [2]]); assert.equal(list[0].day, "2026-12-26"); assert.equal(list[0].title, "Sat, Dec 26, 08:00–09:06"); assert.ok(Math.abs(list[0].nm - 1.2) < 0.01);
+  const x = C.gpx(list); assert.equal(x.match(/<trk>/g).length, 2); assert.equal(x.match(/<trkseg>/g).length, 3); assert.ok(x.includes('<trkpt lat="33.00000" lon="-118.50000"><time>2026-12-26T16:00:00Z</time></trkpt>')); assert.deepEqual(C.trips([]), []);
+});
 
 test("sea chart: rocks close to the way, and the one ahead", () => {
   const rock = (lat, lon) => ({ lat, lon, text: ["Rock: dry at low tide."] }), a = { lat: 33, lon: -118 }, b = { lat: 33.2, lon: -118 };

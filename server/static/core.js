@@ -379,6 +379,21 @@ export function advice(g, kn, cog, passes = [], rock = null) {
 // The line of where the boat has been: points [lat, lon, seconds]. A new one after 20 m; no line over a long gap.
 export const moved = (a, p, acc = 0) => acc <= 50 && (!a || miles({ lat: a[0], lon: a[1] }, p) * 1852 > Math.max(20, acc));
 export const joined = (a, b) => b[2] - a[2] < 600 || miles({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }) < 0.3;
+/** The red line in stretches without a pause of 3 hours; `parts` where there is no line over a gap. */
+export function trips(track) {
+  const out = []; let parts = [], last = null;
+  const end = () => {
+    if (parts.flat().length > 1) {
+      const from = parts[0][0][2], to = parts.at(-1).at(-1)[2], a = from * 1000, b = to * 1000, nm = parts.reduce((s, p) => s + long(p.map(([lat, lon]) => ({ lat, lon }))), 0);
+      out.push({ parts, from, to, nm, day: new Intl.DateTimeFormat("sv-SE", { timeZone: Z }).format(a), title: `${dayText(a)}, ${timeText(a)}–${dayText(a) === dayText(b) ? "" : `${dayText(b)}, `}${timeText(b)}` });
+    }
+    parts = [];
+  };
+  for (const m of track) { if (last && m[2] - last[2] >= 3 * 3600) end(); if (!parts.length || !joined(last, m)) parts.push([]); parts.at(-1).push(m); last = m; }
+  end(); return out;
+}
+/** The file other programs read: https://www.topografix.com/GPX/1/1 */
+export const gpx = (list) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Goodsail" xmlns="http://www.topografix.com/GPX/1/1">\n${list.map((t) => `<trk><name>Goodsail ${t.day}</name>\n${t.parts.map((p) => `<trkseg>\n${p.map((m) => `<trkpt lat="${m[0].toFixed(5)}" lon="${m[1].toFixed(5)}"><time>${new Date(m[2] * 1000).toISOString().replace(".000", "")}</time></trkpt>\n`).join("")}</trkseg>\n`).join("")}</trk>\n`).join("")}</gpx>\n`;
 
 // ---- roads and lakes ---- reads roads.bin, see tools/build_detail.py
 export function shapes(buf) {

@@ -381,6 +381,23 @@ fun advice(g: Guide, kn: Double?, cog: Double?, passes: List<Pass> = emptyList()
 class Mark(val lat: Double, val lon: Double, val t: Int) { val x = mx(lon); val y = my(lat) }
 fun moved(a: Mark?, p: Point, acc: Double = 0.0) = acc <= 50 && (a == null || miles(a.lat, a.lon, p.lat, p.lon) * 1852 > max(20.0, acc))
 fun joined(a: Mark, b: Mark) = b.t - a.t < 600 || miles(a.lat, a.lon, b.lat, b.lon) < .3
+/** A stretch of the red line without a pause of 3 hours; [parts] where there is no line over a gap. */
+class Trip(val parts: List<List<Mark>>) {
+    val from = parts.first().first().t; val to = parts.last().last().t; val nm = parts.sumOf { p -> p.zipWithNext { a, b -> miles(a.lat, a.lon, b.lat, b.lon) }.sum() }
+    private val a get() = from * 1000L; private val b get() = to * 1000L
+    val day: String get() = local(a).toLocalDate().toString()
+    val title get() = "${dayText(a)}, ${clock(a)}–${if (dayText(a) == dayText(b)) "" else dayText(b) + ", "}${clock(b)}"
+}
+fun trips(marks: List<Mark>): List<Trip> { val out = ArrayList<Trip>(); var parts = ArrayList<ArrayList<Mark>>(); var last: Mark? = null
+    fun end() { if (parts.sumOf { it.size } > 1) out += Trip(parts); parts = ArrayList() }
+    for (m in marks) { val l = last; if (l != null && m.t - l.t >= 3 * 3600) end(); if (parts.isEmpty() || l == null || !joined(l, m)) parts += ArrayList<Mark>(); parts.last() += m; last = m }; end(); return out }
+/** The file other programs read: https://www.topografix.com/GPX/1/1. Always with points in the numbers and the time in UTC. */
+fun gpx(trips: List<Trip>) = buildString {
+    fun n(x: Double) = String.format(Locale.US, "%.5f", x)
+    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"Goodsail\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+    for (t in trips) { append("<trk><name>Goodsail ${t.day}</name>\n"); for (p in t.parts) { append("<trkseg>\n"); for (m in p) append("<trkpt lat=\"${n(m.lat)}\" lon=\"${n(m.lon)}\"><time>${java.time.Instant.ofEpochSecond(m.t.toLong())}</time></trkpt>\n"); append("</trkseg>\n") }; append("</trk>\n") }
+    append("</gpx>\n")
+}
 
 /** A round length for the scale of the map, at most [most] long, in [n] parts. Under a tenth it's told in the small unit, of which [small] make one. */
 class Length(val a: Double, val n: Int, private val small: Double) { fun name(unit: String, tiny: String) = if (a < .0999) "${r(a * small)} $tiny" else "${r(a, if (a < .999) 1 else 0)} $unit" }

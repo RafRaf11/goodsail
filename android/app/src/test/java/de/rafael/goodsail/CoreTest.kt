@@ -134,6 +134,13 @@ class CoreTest {
         assertTrue(moved(null, p(0.0))); assertTrue(!moved(a, p(10.0))); assertTrue(moved(a, p(30.0))); assertTrue(!moved(a, p(30.0), 40.0)); assertTrue(!moved(a, p(900.0), 80.0))
         assertTrue(joined(a, Mark(33.1, -119.0, 1500))); assertTrue(!joined(a, Mark(33.1, -119.0, 9000))); assertTrue(joined(a, Mark(33.001, -119.0, 9000)))
     }
+    @Test fun redLineAsAFile() {
+        val day = 1798300800; fun m(h: Double, lat: Double) = Mark(lat, -118.5, day + (h * 3600).toInt())   // 26 Dec 2026, 8:00 in California
+        val list = trips(listOf(m(0.0, 33.0), m(.1, 33.01), m(1.0, 33.1), m(1.1, 33.11), m(9.0, 33.11), m(9.1, 33.12), m(30.0, 33.5)))
+        assertEquals(listOf(listOf(2, 2), listOf(2)), list.map { t -> t.parts.map { it.size } }); assertEquals("2026-12-26", list[0].day); assertEquals("Sat, Dec 26, 08:00–09:06", list[0].title.replace("Sat 26 Dec", "Sat, Dec 26")); assertEquals(1.2, list[0].nm, .01)
+        val x = gpx(list); assertEquals(2, Regex("<trk>").findAll(x).count()); assertEquals(3, Regex("<trkseg>").findAll(x).count()); assertTrue(x, "<trkpt lat=\"33.00000\" lon=\"-118.50000\"><time>2026-12-26T16:00:00Z</time></trkpt>" in x); assertTrue(trips(emptyList()).isEmpty())
+        javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(x.byteInputStream())
+    }
     @Test fun rocksOnTheWay() {
         fun rock(lat: Double, lon: Double) = Sign(9.0, lat, lon, "rock", "", "", listOf("Rock: dry at low tide.", ""), true)
         val list = listOf(rock(33.05, -118.001), rock(33.051, -118.0005), rock(33.1, -117.9), rock(33.15, -117.9985)); val r = dangers(listOf(Point(33.0, -118.0), Point(33.2, -118.0)), list)
