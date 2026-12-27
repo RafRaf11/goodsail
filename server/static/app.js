@@ -96,7 +96,7 @@ function makeMap() {
   let again = 0; map.on("error", (e) => { if (e.error?.message === "no picture") { clearTimeout(again); again = setTimeout(() => map._update(), 60); } }); // tiles that can't load; the coarser one is only fetched when the map looks again
   map.on("load", () => { ready = true; restyle(); paintField(); });
   map.on("render", drawOver); map.on("dragstart", () => { S.hold = true; });
-  map.on("click", tap);
+  map.on("click", tap); for (const k of ["mousedown", "touchstart"]) map.on(k, grab); for (const k of ["mousemove", "touchmove"]) map.on(k, pull); for (const k of ["mouseup", "touchend", "touchcancel"]) addEventListener(k, () => { held = null; });
   window.__map = map;
 }
 // Depth lines and areas of the sea chart: from which zoom, which kinds (build_chart.py), colour on light and on dark or pictures, width, dashes. Same in the app's Sea.kt.
@@ -146,7 +146,8 @@ function paintField() {
 
 // Arrows, buoys and places, always at a readable size.
 let hits = [];
-function drawOver() {
+function drawOver() { const g = drawMap(); drawScale(g); drawRuler(g); }
+function drawMap() {
   const r = devicePixelRatio || 1, W = map.getContainer().clientWidth, H = map.getContainer().clientHeight;
   if (over.width !== Math.round(W * r) || over.height !== Math.round(H * r)) { over.width = Math.round(W * r); over.height = Math.round(H * r); }
   const g = over.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); hits = [];
@@ -156,9 +157,10 @@ function drawOver() {
   const left = e0.x < -24 ? e0.x + 12 * Math.floor((-24 - e0.x) / 12) : e0.x, top = e0.y < -24 ? e0.y + 12 * Math.floor((-24 - e0.y) / 12) : e0.y; // only what can be seen: thousands of dashes outside take seconds to draw
   if (left < W && top < H && e1.x > 0 && e1.y > 0) g.strokeRect(left, top, Math.min(e1.x, W + 24) - left, Math.min(e1.y, H + 24) - top); g.setLineDash([]);
   me.hidden = !S.me; if (S.me) { const q = map.project([S.me.lon, S.me.lat]); me.style.transform = `translate(${q.x}px,${q.y}px)`; }
-  if (!S.fc) return;
+  if (!S.fc) return g;
   const n = S.fc.hour(shown()), night = isDark() && S.base === "simple", labels = [], ink = "#0B1626", halo = "rgba(255,255,255,.9)";
   const free = (x, y, w, h) => { if (labels.some((b) => x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1])) return false; labels.push([x, y, x + w, y + h]); return true; };
+  { const f = clear(); labels.push([f.x0, f.edge - 17, f.x0 + 190, f.edge + 17]); } // the scale
   const text = (s, x, y, size, align = "center", weight = 600) => { g.font = `${weight} ${size}px system-ui,sans-serif`; g.textAlign = align; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = halo; g.strokeText(s, x, y); g.fillStyle = ink; g.fillText(s, x, y); };
 
   if (map.getZoom() < 6.4) { const x = (e0.x + e1.x) / 2; text(tr('Forecast area', 'Vorhersagegebiet'), x, e0.y - 11, 12.5); labels.push([x - 46, e0.y - 21, x + 46, e0.y]); }
@@ -220,7 +222,65 @@ function drawOver() {
   if (way) drawWay(g, way, ink); if (S.trail) drawTrail(g); if (S.nav && S.me && R && !far) drawAim(g, ink); if (S.routing && !far) for (const [k, l] of [["from", "A"], ["to", "B"]]) if (S.route[k]) pin(g, map.project([S.route[k].lon, S.route[k].lat]), l);
   for (const [s, x, y, al] of names) text(s, x, y, 13, al);
   if (S.spot && !S.routing && !(far && inArea(S.spot.lat, S.spot.lon))) { const q = map.project([S.spot.lon, S.spot.lat]); g.beginPath(); g.arc(q.x, q.y, 15, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 5; g.stroke(); g.strokeStyle = night ? "#0B7A6F" : ink; g.lineWidth = 2.5; g.stroke(); }
+  return g;
 }
+
+// ---- ruler and scale, the same as in the app's Sea.kt ----
+const RULE = "#6A2BD9", at = (p) => map.project([p.lon, p.lat]), spotAt = (x, y) => { const l = map.unproject([x, y]); return { lat: l.lat, lon: l.lng }; };
+let held = null; // the end being dragged: { end, dx, dy }
+/** The part of the map between the bars, and the height of the scale in it (on phones above the credits). */
+function clear() {
+  const W = innerWidth, H = innerHeight, wide = W >= 900, y1 = H - (wide ? 0 : low);
+  if (!wide && H <= 480) return { x0: 0, lx: 300, x1: W - 116, y0: 8, y1, edge: y1 - 76 }; // on its side: beside the bars
+  return wide ? { x0: 416, x1: W - 8, y0: 60, y1, edge: y1 - 26 } : { x0: 0, x1: W - 60, y0: 104, y1, edge: y1 - 76 };
+}
+/** Always there: nautical miles above the line, kilometres below it. */
+function drawScale(g) {
+  const f = clear(), x = f.x0 + 14, y = f.edge, a0 = spotAt((f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2), mile = (512 * 2 ** map.getZoom()) / 21600 / Math.cos((a0.lat * Math.PI) / 180);
+  const top = C.nice(110 / mile, 6076.12), under = C.nice((110 / mile) * C.KMH, 1000), a = top.a * mile, b = (under.a / C.KMH) * mile, night = isDark() && S.base === "simple", ink = night ? "#EAF1FA" : "#0B1626", halo = night ? "rgba(11,22,38,.85)" : "rgba(255,255,255,.9)";
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.max(a, b), y);
+  for (const [l, n, up] of [[a, top.n, -1], [b, under.n, 1]]) for (let i = 0; i <= n; i++) { g.moveTo(x + (l * i) / n, y); g.lineTo(x + (l * i) / n, y + up * (i % n ? 4 : 7)); }
+  g.lineCap = g.lineJoin = "round"; g.strokeStyle = halo; g.lineWidth = 4.5; g.stroke(); g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
+  g.font = "600 12px system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3.5; g.strokeStyle = halo; g.fillStyle = ink;
+  for (const [s, l, h] of [[top.name(tr("nm", "sm"), "ft"), a, -8], [under.name("km", "m"), b, 9]]) { g.strokeText(s, x + l + 5, y + h); g.fillText(s, x + l + 5, y + h); }
+}
+function drawRuler(g) {
+  const q = S.rule; if (!q) return; if (q.tied && S.me) q.a = S.me;
+  const W = innerWidth, H = innerHeight, p0 = at(q.a), p1 = at(q.b), n = Math.max(0.01, Math.hypot(p1.x - p0.x, p1.y - p0.y)), u = (p1.x - p0.x) / n, v = (p1.y - p0.y) / n, m = 40;
+  let s = 0, t = n; // the part that can be seen; the line itself may be far longer
+  for (const [p, w, size] of [[p0.x, u, W], [p0.y, v, H]]) { if (Math.abs(w) < 1e-4) { if (p < -m || p > size + m) t = -1; continue; } const a = (-m - p) / w, b = (size + m - p) / w; s = Math.max(s, Math.min(a, b)); t = Math.min(t, Math.max(a, b)); }
+  g.lineCap = "round"; if (t > s) for (const [c, w] of [["#fff", 7], [RULE, 3]]) { g.beginPath(); g.moveTo(p0.x + u * s, p0.y + v * s); g.lineTo(p0.x + u * t, p0.y + v * t); g.strokeStyle = c; g.lineWidth = w; g.stroke(); }
+  for (const p of q.tied ? [p1] : [p0, p1]) { const dot = (r) => { g.beginPath(); g.arc(p.x, p.y, r, 0, 7); }; dot(12); g.fillStyle = "#fff"; g.fill(); dot(10.5); g.strokeStyle = RULE; g.lineWidth = 3; g.stroke(); dot(3); g.fillStyle = RULE; g.fill(); }
+  // Beside the middle of what can be seen, always between the bars, on the side with room.
+  const f = clear(), far = C.pair(C.both.span(C.miles(q.a, q.b))), c0 = C.course(q.a, q.b), way = `${Math.round(c0) % 360}° ${C.sector(c0)}`; g.font = "600 15px system-ui,sans-serif";
+  const w = Math.max(g.measureText(far).width, g.measureText(way).width) / 2 + 10, h = 22, c = t > s ? (s + t) / 2 : n / 2, o = Math.abs(v) * w + Math.abs(u) * h + 14, fit = (x, a, b) => (a > b ? (a + b) / 2 : Math.min(b, Math.max(a, x)));
+  const place = (side) => { const x = p0.x + u * c + v * side * o, y = p0.y + v * c - u * side * o, X = fit(x, (f.lx ?? f.x0) + w + 6, f.x1 - w - 6), Y = fit(y, f.y0 + h + 8, f.lx ? f.y1 - h - 8 : f.edge - h - 22); return [X, Y, Math.hypot(X - x, Y - y)]; }, up = u >= 0 ? 1 : -1, A = place(up), Z = place(-up), [x, y] = A[2] <= Z[2] ? A : Z;
+  g.beginPath(); g.roundRect(x - w, y - h, 2 * w, 2 * h, 10); g.fillStyle = "#fff"; g.fill(); g.strokeStyle = RULE; g.lineWidth = 1.5; g.stroke();
+  g.fillStyle = "#0B1626"; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillText(far, x, y - 4); g.fillText(way, x, y + 15);
+}
+/** The end of the ruler close to a place on the screen: "a", "b" or null. */
+function endAt(x, y) {
+  if (!S.rule) return null; const d = (p) => Math.hypot(at(p).x - x, at(p).y - y), a = d(S.rule.a), b = d(S.rule.b);
+  return Math.min(a, b) > 32 ? null : b <= a ? "b" : "a";
+}
+function measure(on) {
+  if (on && map) {
+    map.stop(); const f = clear(), x = ((f.lx ?? f.x0) + f.x1) / 2, y = (f.y0 + (f.lx ? f.y1 : f.edge)) / 2, m = S.me && at(S.me);
+    S.rule = m && m.x > (f.lx ?? f.x0) && m.x < f.x1 && m.y > f.y0 && m.y < f.y1 ? { a: S.me, b: Math.hypot(m.x - x, m.y - y) > 80 ? spotAt(x, y) : spotAt(x, y - 110), tied: true } : { a: spotAt(x - 90, y), b: spotAt(x + 90, y), tied: false };
+    if (!store.get("ruled", false)) { store.set("ruled", true); notice(tr("Ruler", "Lineal"), tr("Drag its ends, or tap where it should go. Press the button again to put it away.", "Zieh an den Enden oder tippe, wohin es gehen soll. Noch einmal auf den Knopf, und es ist weg."), null, "", 7000); }
+  } else { S.rule = null; held = null; if (map) map.getCanvas().style.cursor = ""; }
+  $("#rule").setAttribute("aria-pressed", !!S.rule); if (map) drawOver();
+}
+function grab(e) {
+  held = null; const end = e.points?.length > 1 || e.originalEvent.button > 0 ? null : endAt(e.point.x, e.point.y); if (!end) return; // two fingers zoom
+  e.preventDefault(); map.stop(); const p = at(S.rule[end]); held = { end, dx: p.x - e.point.x, dy: p.y - e.point.y };
+}
+function pull(e) {
+  if (!held) { if (S.rule && e.type === "mousemove") map.getCanvas().style.cursor = endAt(e.point.x, e.point.y) ? "move" : ""; return; }
+  const p = spotAt(e.point.x + held.dx, e.point.y + held.dy), q = S.rule; if (held.end === "a" && q.tied) { const c = at(q.a), n = at(p); if (Math.hypot(c.x - n.x, c.y - n.y) < 8) return; q.tied = false; }
+  q[held.end] = p; drawOver();
+}
+
 // Buoys, lights, rocks and wrecks as on a sea chart, from the zoom build_chart.py gave each. What matters comes before the arrows, soundings and the rest take the room that's left. Same in the app's Sea.kt.
 const paths = new Map(), LATER = new Set(["bed", "kelp", "landmark", "name", "rockunder"]), WORDS_FROM = 11.5;
 function shape(d) { // M L C Z as in SVG, O x y r is a circle
@@ -288,6 +348,9 @@ function drawAreas(g, W, H, ink) {
 }
 function tap(e) {
   const l = e.lngLat;
+  if (S.rule) { // a tap lays the nearer end there
+    if (endAt(e.point.x, e.point.y)) return; const d = (p) => Math.hypot(at(p).x - e.point.x, at(p).y - e.point.y), q = S.rule; q[!q.tied && d(q.a) < d(q.b) ? "a" : "b"] = { lat: l.lat, lon: l.lng }; return drawOver();
+  }
   if (map.getZoom() < FAR && l.lng > B.w - 0.5 && l.lng < B.e + 0.5 && l.lat > B.s - 0.5 && l.lat < B.n + 1) return map.fitBounds([[-120.9, 32.4], [-117, 34.6]], { padding: room() }); // from far away the area is a button
   const h = hits.map((h) => ({ ...h, d: Math.hypot(h.x - e.point.x, h.y - e.point.y) })).filter((h) => h.d < (h.mark ? 16 : 24) && !(h.mark && S.routing)).sort((a, b) => a.d - b.d)[0];
   if (h?.leg != null) return under(h.leg);
@@ -597,7 +660,8 @@ function play(on) {
   if (on) S.playing = setInterval(() => S.routing && R ? under(((S.leg ?? -1) + 1) % R.now.legs.length) : setTime(S.t + 36e5 > last() ? first() : S.t + 36e5, !$("#panel").classList.contains("open") && innerWidth < 900), 700);
   $("#play").innerHTML = S.playing ? ICON.stop : ICON.play; $("#play").setAttribute("aria-label", S.playing ? tr("Stop", "Anhalten") : tr("Play the forecast", "Vorhersage abspielen"));
 }
-function sheet() { document.documentElement.style.setProperty("--sheet", Math.min($("#panel").offsetHeight, 330) + "px"); }
+let low = 170; // how much of the map the panel covers on phones
+function sheet() { const h = Math.min($("#panel").offsetHeight, 330); document.documentElement.style.setProperty("--sheet", h + "px"); if (h !== low) { low = h; if (ready) drawOver(); } }
 function ageLine() {
   const a = $("#age"); a.className = "";
   if (S.busy) return void (a.textContent = tr('Updating…', 'Aktualisiert…'));
@@ -617,9 +681,9 @@ async function saved() {
 }
 /** What the update is doing, then what came of it: only for whoever pressed the button. */
 let leaving = 0, asked = false, tell = () => {};
-function notice(title, text, part, kind = "") {
+function notice(title, text, part, kind = "", stay = kind === "bad" ? 7000 : 5000) {
   const n = $("#notice"); clearTimeout(leaving); n.hidden = false; n.className = kind; n.querySelector("b").textContent = title; n.querySelector("span").textContent = text;
-  const p = n.querySelector("progress"); p.hidden = part == null; if (part != null) p.value = part; else leaving = setTimeout(() => { n.hidden = true; }, kind === "bad" ? 7000 : 5000);
+  const p = n.querySelector("progress"); p.hidden = part == null; if (part != null) p.value = part; else leaving = setTimeout(() => { n.hidden = true; }, stay);
 }
 const WHAT = { "forecast.bin": tr("wind, waves and current", "Wind, Wellen und Strömung"), "obs.json": tr("buoy readings", "Messwerte der Bojen"), "warnings.json": tr("warnings", "Warnungen"), "tides.json": tr("tides", "Gezeiten") };
 async function update(press = false) {
@@ -739,7 +803,8 @@ $("#base").onchange = () => { S.base = $("#base").value; store.set("base", S.bas
 legend(); play(false);
 $("#update").onclick = () => update(true);
 const settings = async () => { await setup(); $("#settings").showModal(); $("#settings").scrollTop = 0; };
-$("#more").onclick = settings;
+$("#more").onclick = settings; $("#rule").onclick = () => measure(!S.rule);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && S.rule && !$("#settings").open) measure(false); });
 $("#grip").onclick = () => { const o = $("#panel").classList.toggle("open"); $("#grip").setAttribute("aria-expanded", o); if (o) rest(); sheet(); };
 let y0 = null;
 $("#top").addEventListener("touchstart", (e) => { y0 = e.target.id === "time" ? null : e.touches[0].clientY; }, { passive: true });

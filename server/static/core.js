@@ -76,9 +76,15 @@ export const both = {
   depth: (ft) => [`${r(ft)} ft`, `${r(ft * M, ft < 65 ? 1 : 0)} m`],
   near: (nm) => [`${Math.round(nm * 607.6) * 10} ft`, `${Math.round(nm * 185.2) * 10} m`],
   far: (nm) => [`${r(nm, nm < 10 ? 1 : 0)} ${NM}`, `${r(nm * KMH, nm < 5 ? 1 : 0)} km`],
+  span: (nm) => (nm < 0.25 ? both.near(nm) : [`${r(nm, nm < 10 ? 2 : 1)} ${NM}`, `${r(nm * KMH, nm < 5.4 ? 2 : 1)} km`]), // on the ruler
   temp: (c) => [`${r(c * 9 / 5 + 32)} °F`, `${r(c)} °C`],
 };
 export const pair = (p) => p.join(" · ");
+/** The longest round length up to `most` for the scale: how long, in how many parts, and its name. `small` = how many of the small unit make one. */
+export function nice(most, small) {
+  const f = most < 0.1 ? small : 1, p = 10 ** Math.floor(Math.log10(most * f)), k = (most * f) / p, m = k >= 5 ? 5 : k >= 2 ? 2 : 1, a = (m * p) / f;
+  return { a, n: m === 2 ? 4 : 5, name: (unit, tiny) => (a < 0.0999 ? `${r(a * small)} ${tiny}` : `${r(a, a < 0.999 ? 1 : 0)} ${unit}`) };
+}
 
 // ---- warnings ----
 export function inRing(ring, x, y) {

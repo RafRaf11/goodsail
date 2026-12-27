@@ -115,3 +115,8 @@ test("the chart files are whole", () => {
   for (let i = 1; i < c.marks.length; i++) assert.ok(c.marks[i].z >= c.marks[i - 1].z);
   assert.ok(c.marks.some((m) => m.icon === "safe" && m.name.startsWith("Newport Harbor") && m.label.includes("Mo(A)W 8s")));
 });
+test("numbers on the ruler and the scale of the map", () => {
+  const span = (nm) => C.pair(C.both.span(nm)); assert.deepEqual([0.1, 1.5, 7, 26.4].map(span), ["610 ft · 190 m", "1.50 nm · 2.78 km", "7.00 nm · 13.0 km", "26.4 nm · 48.9 km"]);
+  for (const [most, name] of [[9.9, "5 nm"], [260, "200 nm"], [1.3, "1 nm"], [0.4, "0.2 nm"], [0.1, "0.1 nm"], [0.09, "500 ft"]]) assert.equal(C.nice(most, 6076.12).name("nm", "ft"), name);
+  assert.equal(C.nice(0.07, 1000).name("km", "m"), "50 m");
+});
