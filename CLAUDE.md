@@ -45,3 +45,4 @@ Read PLAN.md for what's done and what the owner chose.
 - The Weather Service writes in English: `event()` / `eventName()` give the usual warnings a German name for showing only. `level` and the memory of told warnings (`Alerts`, `dayKey`) use the English ones. The list stands in lang.js and in Core.kt.
 - `tools/areas_de.py` adds the German texts to `areas.json`. Run it after `build_areas.py`, then renew the `.gz` and the app's copy. It stops at a text it has no German for.
 - **Settings:** `NightViews.kt` is the settings page the owner's apps with views share (Walkscan, Goodsail); keep it identical. The site has the same groups in the same order. `MainActivity.onStart` draws the map anew when language or colours changed.
+- **README pictures:** `ReadmeTest` (`-Pshots`, `testDebugUnitTest --rerun --tests '*ReadmeTest'`) draws them for phone and tablet with a made-up trip; renew them with every visible change. When NOAA is slow the chart has holes: draw again.
