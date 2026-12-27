@@ -45,7 +45,7 @@ class MainActivity : Activity() {
     private val now get() = System.currentTimeMillis()
     private lateinit var geo: Geo; private lateinit var sea: Sea; private lateinit var needle: Needle; private lateinit var panel: LinearLayout; private lateinit var head: LinearLayout; private lateinit var top: LinearLayout; private lateinit var body: ScrollView; private lateinit var rest: LinearLayout
     private lateinit var ageText: TextView; private lateinit var place: TextView; private lateinit var badge: TextView; private lateinit var why: TextView; private lateinit var whenText: TextView
-    private lateinit var update: View; private lateinit var save: View; private lateinit var saved: Turning; private lateinit var ring: Turning; private lateinit var notice: Notice; private var asked = false; private var turn: android.animation.ObjectAnimator? = null; private lateinit var star: android.widget.ImageButton; private lateinit var close: View; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton; private lateinit var go: android.widget.Button
+    private lateinit var update: View; private lateinit var ruler: android.widget.ImageButton; private lateinit var save: View; private lateinit var saved: Turning; private lateinit var ring: Turning; private lateinit var notice: Notice; private var asked = false; private var turn: android.animation.ObjectAnimator? = null; private lateinit var star: android.widget.ImageButton; private lateinit var close: View; private lateinit var nowButton: View; private lateinit var strip: Strip; private lateinit var legend: Legend; private lateinit var here: View; private lateinit var credit: TextView; private lateinit var play: android.widget.ImageButton; private lateinit var go: android.widget.Button
     private lateinit var root: FrameLayout; private lateinit var foot: View; private lateinit var controls: LinearLayout
     private var hours = emptyList<Slot>(); private var wide = false; private var tall = false; private var bars = Rect(); private var fitted = false
     private val main = Handler(Looper.getMainLooper()); private var playing = false
@@ -59,7 +59,7 @@ class MainActivity : Activity() {
     private var begun = false; private var started = false
     /** Builds the screen, once the map and the saved forecast are read. */
     private fun begin() {
-        begun = true; geo = Store.geo(this); Trail.load(this); if (Nav.on) { routing = true; watching = true }
+        begun = true; geo = Store.geo(this); Trail.load(this); if (Nav.on) { routing = true; watching = true }; if (Nav.rec) watching = true
         if (spot == null || intent.getBooleanExtra("home", false)) spot = Prefs.home(this) ?: PLACES.first { it.name == "Marina del Rey" }
         resources.configuration.run { wide = screenWidthDp >= 680 && screenWidthDp > screenHeightDp; tall = !wide && screenWidthDp >= 600 }; if (wide || tall) open = true   // wide: panel at the side; tall (a tablet held upright): map above, panel below; phone: panel slides over the map
         build(); Alerts.plan(this)
@@ -82,7 +82,8 @@ class MainActivity : Activity() {
         // Everything on the map is small, so the map stays visible: one bar with its colours at the top, round buttons at the right.
         ageText = tv("", 11.5f); update = sign(R.drawable.ic_update, tr("Update the forecast", "Vorhersage aktualisieren"), Palette.bg, Palette.teal) { asked = true; Store.update(this); updating() }; ring = Turning(update, Palette.bg); notice = Notice(this)
         save = sign(R.drawable.ic_download, tr("Save this part of the nautical chart", "Diesen Teil der Seekarte speichern"), back = Palette.card) { download() }; saved = Turning(save, Palette.teal)
-        head = column(update, sign(R.drawable.ic_layers, tr("Map style", "Kartenart"), back = Palette.card) { styles() }, *(if (phone) arrayOf(save) else emptyArray()), sign(R.drawable.ic_settings, tr("Settings", "Einstellungen"), back = Palette.card) { settings() }).apply { for (i in 0 until childCount) (getChildAt(i).layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6) }
+        ruler = sign(R.drawable.ic_ruler, tr("Ruler", "Lineal"), back = Palette.card) { measure(Sea.ruler == null) }; val beside = wide && phone   // a phone on its side has no room for a fifth button below the others
+        head = column(update, sign(R.drawable.ic_layers, tr("Map style", "Kartenart"), back = Palette.card) { styles() }, *(if (phone) arrayOf(save) else emptyArray()), *(if (beside) emptyArray() else arrayOf(ruler)), sign(R.drawable.ic_settings, tr("Settings", "Einstellungen"), back = Palette.card) { settings() }).apply { for (i in 0 until childCount) (getChildAt(i).layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6) }
         controls = column(choices(LAYERS, "layer") { sea.layer = Prefs.get(this, "layer", "wind"); legend.scale = SCALES.getValue(sea.layer); sea.paintField(); sea.invalidate() })
         legend = Legend(this).apply { scale = SCALES.getValue(sea.layer) }; credit = tv("", 10.5f)
         foot = row(ageText, credit).apply { background = round((Palette.card and 0xFFFFFF) or 0xCC000000.toInt(), 8); setPadding(dp(6), dp(2), dp(6), dp(2)) }; credits()
@@ -111,12 +112,18 @@ class MainActivity : Activity() {
         if (!wide) panel.addView(grip, LinearLayout.LayoutParams(-1, dp(18)))
         panel.addView(top); panel.addView(body, LinearLayout.LayoutParams(-1, 0))
         root.addView(foot, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START)); root.addView(here, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END)); root.addView(nowButton, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.END))
+        if (beside) root.addView(ruler, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END)); measure(Sea.ruler != null)
         root.addView(legend, FrameLayout.LayoutParams(dp(264), -2, Gravity.TOP or Gravity.START)); root.addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)); root.addView(head, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)); root.addView(notice, FrameLayout.LayoutParams(dp(264), -2, Gravity.TOP or Gravity.START))
         root.addView(panel, FrameLayout.LayoutParams(if (wide) dp(380) else -1, -2, Gravity.BOTTOM or Gravity.START))
         root.setOnApplyWindowInsetsListener { _, i -> bars = if (Build.VERSION.SDK_INT >= 30) i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { Rect(it.left, it.top, it.right, it.bottom) } else Rect(); place(); i }
         head.addOnLayoutChangeListener { _, _, a, _, b, _, c, _, e -> if (b - a != e - c) root.post { place() } }; top.addOnLayoutChangeListener { _, _, a, _, b, _, c, _, e -> if (b - a != e - c) root.post { place() } }
         root.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) root.post { place() } }
         setContentView(root); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+    }
+    /** The ruler on the map: on or off. */
+    private fun measure(on: Boolean) {
+        if (on && Sea.ruler == null) { sea.measure(); if (Prefs.get(this, "ruled", "") != "yes") { Prefs.set(this, "ruled", "yes"); notice.show(tr("Ruler", "Lineal"), tr("Drag its ends, or tap where it should go. Press the button again to put it away.", "Zieh an den Enden oder tippe, wohin es gehen soll. Noch einmal auf den Knopf, und es ist weg."), sign = "↔", stay = 7000) } } else if (!on) Sea.ruler = null
+        ruler.background = pressable(if (on) Palette.teal else Palette.card, 24); ruler.setColorFilter(if (on) Palette.bg else Palette.ink); ruler.isSelected = on; sea.invalidate()
     }
     private fun styles() = android.widget.PopupMenu(this, head.getChildAt(1)).run {
         BASES.forEachIndexed { i, (k, n) -> menu.add(1, i, i, n).isChecked = k == sea.base }; menu.setGroupCheckable(1, true, true)
@@ -171,9 +178,10 @@ class MainActivity : Activity() {
         val g = dp(8); val low = (if (wide) 0 else dp(18) + top.height + if (tall && open) openHeight() else 0) + bars.bottom; val side = if (wide) dp(380) + bars.left + g else bars.left; val bottom = if (wide) bars.bottom else low
         controls.edges(side + g, bars.top + g); legend.edges(side + g, bars.top + g + controls.height + dp(4)); notice.edges(side + g, bars.top + g + controls.height + legend.height + dp(12)); head.edges(t = bars.top + g, r = bars.right + g)
         panel.edges(if (wide) bars.left + g else 0); panel.setPadding(0, if (wide) dp(8) else 0, 0, bars.bottom)
-        foot.edges(side + g, b = bottom + dp(6)); here.edges(r = bars.right + g, b = bottom + g); nowButton.edges(r = bars.right + g + dp(54), b = bottom + g)
+        foot.edges(side + g, b = bottom + dp(6)); here.edges(r = bars.right + g, b = bottom + g); if (wide && phone) ruler.edges(r = bars.right + g + dp(54), b = bottom + g); nowButton.edges(r = bars.right + g + dp(if (wide && phone) 108 else 54), b = bottom + g)
         if (!sliding) body.high(if (open) openHeight() else 0)
         sea.free = Rect(if (wide) side else 0, bars.top + g + controls.height + legend.height, bars.right, bottom)
+        sea.low = foot.height + dp(6)
         if (!fitted) { fitted = true; if (Sea.zoom == 0.0) sea.fit() }
     }
     private var sliding = false
@@ -362,13 +370,13 @@ class MainActivity : Activity() {
         rest.addView(note(tr("A help, not a chart plotter: the way doesn't follow buoys, not every rock is charted, and it knows no other boats. Keep a lookout and use the nautical chart. Directions are true, not magnetic. It goes on with the screen off or in another app, until you end it here or in the notification.", "Eine Hilfe, kein Kartenplotter: Der Weg folgt keinen Tonnen, nicht jeder Felsen ist kartiert, und andere Boote kennt er nicht. Halte Ausguck und benutze die Seekarte. Richtungen sind rechtweisend, nicht magnetisch. Die Navigation läuft bei ausgeschaltetem Bildschirm und in anderen Apps weiter, bis du sie hier oder in der Benachrichtigung beendest."))); body.post { body.scrollTo(0, y) }
     }
 
-    // ---- position: only while the app is open or during navigation, never sent anywhere ----
+    // ---- position: only while the app is open, during navigation, or in the background when that is switched on; never sent anywhere ----
     private var watching = false; private var follow = false
     private val listener = object : LocationListener { override fun onLocationChanged(l: Location) = position(l); @Deprecated("") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}; override fun onProviderEnabled(p: String) {}; override fun onProviderDisabled(p: String) {} }
     private fun position(l: Location) {
         if (!Nav.take(this, l)) return
         val s = Spot(tr("My position", "Meine Position"), l.latitude, l.longitude); sea.me = s; sea.invalidate()
-        if (Nav.on) { if (follow) { follow = false; sea.go(s, 11.8) } else if (!sea.held) sea.go(s, 5.4); moment(); if (now - filled > 4000) details() }
+        if (Nav.on) { if (follow) { follow = false; sea.go(s, 11.8) } else if (!sea.held && !sea.grabbed) sea.go(s, 5.4); moment(); if (now - filled > 4000) details() }
         else if (follow) { follow = false; sea.go(s); if (!routing) choose(s); if (!inArea(s.lat, s.lon)) Toast.makeText(this, tr("You are outside the forecast area (the dashed box).", "Du bist außerhalb des Vorhersagegebiets (gestrichelter Rahmen)."), Toast.LENGTH_LONG).show() }
         else if (!routing && spot?.name == tr("My position", "Meine Position") && miles(spot!!.lat, spot!!.lon, s.lat, s.lon) > .1) choose(s)
     }
@@ -383,7 +391,16 @@ class MainActivity : Activity() {
     }
     private fun turning(on: Boolean) { val m = getSystemService(SensorManager::class.java); m.unregisterListener(compass); if (on) m.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { m.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI) } }
     private fun granted() = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    private fun locate() { if (!granted()) return requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1); follow = true; watching = true; sea.held = false; watch() }
+    private fun locate() { if (!granted()) return requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1); follow = true; watching = true; sea.held = false; watch(); behind() }
+    /** Asks once whether the position should go on in the background, and starts that. */
+    private fun behind() {
+        if (!precise() || !getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER)) return
+        when (Prefs.get(this, "behind", "")) {
+            "yes" -> { val new = !Nav.rec; Nav.record(this); if (new && Build.VERSION.SDK_INT >= 33 && !Alerts.allowed(this)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) }
+            "" -> AlertDialog.Builder(this).setTitle(tr("Keep GPS on in the background?", "GPS im Hintergrund anlassen?")).setMessage(tr("The red line then has no gaps when the screen is off or another app is open. A notification shows it, with a button to stop. It needs more battery. You can change this in the settings.", "Die rote Linie hat dann keine Lücken, wenn der Bildschirm aus oder eine andere App offen ist. Eine Benachrichtigung zeigt es an, mit einem Knopf zum Anhalten. Das braucht mehr Akku. Du kannst es in den Einstellungen ändern."))
+                .setNegativeButton(tr("Only while open", "Nur in der App")) { _, _ -> Prefs.set(this, "behind", "no") }.setPositiveButton(tr("Keep on", "Anlassen")) { _, _ -> Prefs.set(this, "behind", "yes"); behind() }.show()
+        }
+    }
     @SuppressLint("MissingPermission") private fun watch() {
         val m = getSystemService(LocationManager::class.java); val p = m.getProviders(true).filter { it != LocationManager.PASSIVE_PROVIDER }
         if (p.isEmpty()) { follow = false; Toast.makeText(this, tr("Location is switched off on this phone.", "Der Standort ist auf diesem Gerät ausgeschaltet."), Toast.LENGTH_LONG).show(); return }
@@ -400,9 +417,9 @@ class MainActivity : Activity() {
     private val minute = object : Runnable { override fun run() { ages(); if (now - Store.obsMade > 30 * 60_000 && !Store.failed) Store.update(this@MainActivity); if (Store.fc != null && time < Store.first()) all() else if (Nav.on) moment(); main.postDelayed(this, 60_000) } }
     private var drawn = false to true   // language and colours of this screen
     override fun onStart() { super.onStart(); Palette.apply(this); if (drawn != Lang.german to Palette.dark) return recreate(); started = true; if (begun) live(true) }
-    private fun live(on: Boolean) { if (!on) return hide(); Store.listeners += changed; Store.progress = { updating() }; Maps.listeners += saving; saving(); Nav.ended = ended; sea.lanes = Prefs.on(this, "lanes"); sea.marks = Prefs.on(this, "marks"); sea.trail = Prefs.on(this, "trail"); if (Nav.on) Nav.fix?.let { sea.me = Spot(tr("My position", "Meine Position"), it.p.lat, it.p.lon) }; all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
+    private fun live(on: Boolean) { if (!on) return hide(); Store.listeners += changed; Store.progress = { updating() }; Maps.listeners += saving; saving(); Nav.ended = ended; sea.lanes = Prefs.on(this, "lanes"); sea.marks = Prefs.on(this, "marks"); sea.trail = Prefs.on(this, "trail"); if (Nav.wanted(this) && precise()) { watching = true; Nav.record(this) }; if (Nav.on || Nav.rec) Nav.fix?.let { sea.me = Spot(tr("My position", "Meine Position"), it.p.lat, it.p.lon) }; all(); if (now - Store.obsMade > 15 * 60_000 || Store.fc == null) Store.update(this); getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net); main.postDelayed(minute, 60_000); if (watching && granted()) watch() }
     override fun onStop() { super.onStop(); val was = started; started = false; if (begun && was) live(false) }
     private fun hide() { play(false); Store.listeners -= changed; Store.progress = null; Maps.listeners -= saving; turn?.cancel(); turn = null; update.rotation = 0f; Nav.ended = null; main.removeCallbacks(minute); getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net); getSystemService(LocationManager::class.java).removeUpdates(listener); turning(false) }
-    @Deprecated("") override fun onBackPressed() { if (begun && open && !wide && !tall) slide(false) else if (Nav.on) moveTaskToBack(true) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
+    @Deprecated("") override fun onBackPressed() { if (begun && open && !wide && !tall) slide(false) else if (begun && Sea.ruler != null) measure(false) else if (Nav.on) moveTaskToBack(true) else if (routing) route(false) else @Suppress("DEPRECATION") super.onBackPressed() }
     private fun settings() = startActivity(Intent(this, SettingsActivity::class.java))
 }

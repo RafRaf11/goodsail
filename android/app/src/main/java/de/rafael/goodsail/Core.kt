@@ -97,6 +97,8 @@ object Both {
     fun depth(ft: Double) = Two("${r(ft)} ft", "${r(ft * METRE, if (ft < 65) 1 else 0)} m")
     fun near(nm: Double) = Two("${(nm * 607.6).roundToInt() * 10} ft", "${(nm * 185.2).roundToInt() * 10} m")
     fun far(nm: Double) = Two("${r(nm, if (nm < 10) 1 else 0)} ${tr("nm", "sm")}", "${r(nm * KMH, if (nm < 5) 1 else 0)} km")
+    /** For the ruler: finer than [far]. Feet and metres up close. */
+    fun span(nm: Double) = if (nm < .25) near(nm) else Two("${r(nm, if (nm < 10) 2 else 1)} ${tr("nm", "sm")}", "${r(nm * KMH, if (nm < 5.4) 2 else 1)} km")
     fun temp(c: Double) = Two("${r(c * 9 / 5 + 32)} °F", "${r(c)} °C")
 }
 fun sector(d: Double) = listOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")[(d / 22.5).roundToInt() % 16].let { if (Lang.german) it.replace('E', 'O') else it }
@@ -379,6 +381,13 @@ fun advice(g: Guide, kn: Double?, cog: Double?, passes: List<Pass> = emptyList()
 class Mark(val lat: Double, val lon: Double, val t: Int) { val x = mx(lon); val y = my(lat) }
 fun moved(a: Mark?, p: Point, acc: Double = 0.0) = acc <= 50 && (a == null || miles(a.lat, a.lon, p.lat, p.lon) * 1852 > max(20.0, acc))
 fun joined(a: Mark, b: Mark) = b.t - a.t < 600 || miles(a.lat, a.lon, b.lat, b.lon) < .3
+
+/** A round length for the scale of the map, at most [most] long, in [n] parts. Under a tenth it's told in the small unit, of which [small] make one. */
+class Length(val a: Double, val n: Int, private val small: Double) { fun name(unit: String, tiny: String) = if (a < .0999) "${r(a * small)} $tiny" else "${r(a, if (a < .999) 1 else 0)} $unit" }
+fun nice(most: Double, small: Double): Length {
+    val f = if (most < .1) small else 1.0; val p = 10.0.pow(floor(log10(most * f))); val k = most * f / p; val m = if (k >= 5) 5 else if (k >= 2) 2 else 1
+    return Length(m * p / f, if (m == 2) 4 else 5, small)
+}
 
 // ---- map projection: the whole world is 0..1 ----
 fun mx(lon: Double) = (lon + 180) / 360

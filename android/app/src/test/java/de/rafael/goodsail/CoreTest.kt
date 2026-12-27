@@ -156,4 +156,8 @@ class CoreTest {
     @Test fun chartOfTheAppIsNotFetched() { assertTrue((6..12).all { tiles(harbour, it).isEmpty() }); assertFalse(tiles(harbour, 13).isEmpty()); assertFalse(tiles(Box(37.9, 37.7, -122.6, -122.3), 11).isEmpty()) }
     @Test fun tilesCoverTheBox() { val b = harbour; val t = tiles(b, 14); val n = 1 shl 14
         assertTrue(t.minOf { it.x } / n.toDouble() <= mx(b.w)); assertTrue((t.maxOf { it.x } + 1) / n.toDouble() >= mx(b.e)); assertTrue(t.minOf { it.y } / n.toDouble() <= my(b.n)); assertTrue((t.maxOf { it.y } + 1) / n.toDouble() >= my(b.s)) }
+    @Test fun rulerNumbers() { assertEquals("610 ft · 190 m", Both.span(.1).toString()); assertEquals("1.50 nm · 2.78 km", Both.span(1.5).toString()); assertEquals("7.00 nm · 13.0 km", Both.span(7.0).toString()); assertEquals("26.4 nm · 48.9 km", Both.span(26.4).toString()) }
+    @Test fun scaleOfTheMap() {
+        fun mile(x: Double) = nice(x, 6076.12).name("nm", "ft")
+        assertEquals("5 nm", mile(9.9)); assertEquals("200 nm", mile(260.0)); assertEquals("1 nm", mile(1.3)); assertEquals("0.2 nm", mile(.4)); assertEquals("0.1 nm", mile(.1)); assertEquals("500 ft", mile(.09)); assertEquals("50 m", nice(.07, 1000.0).name("km", "m")); assertEquals(5.0, nice(9.9, 1.0).a, 1e-9) }
 }

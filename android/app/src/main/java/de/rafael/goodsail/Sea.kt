@@ -34,13 +34,13 @@ private const val FAR = 5.4   // further out, only the marked area is shown and 
 /** The map: ground, colours for the chosen hour, arrows, buoys, places. Everything is drawn here, so it also works without a connection. */
 @SuppressLint("ViewConstructor")
 class Sea(c: Context, private val geo: Geo) : View(c) {
-    companion object { var cx = 0.0; var cy = 0.0; var zoom = 0.0 }   // stays when the phone is turned
+    companion object { var cx = 0.0; var cy = 0.0; var zoom = 0.0; var ruler: Ruler? = null }   // stays when the phone is turned
     var layer = "wind"; var base = "simple"; var time = 0L; var spot: Spot? = null; var me: Spot? = null; var levels: Map<String, Int> = emptyMap()
     var onTap: (Spot) -> Unit = {}; var onLeg: (Int) -> Unit = {}
     var routing = false; var ends = emptyList<Pair<String, Spot>>(); var way = emptyList<Point>(); var legs = emptyList<Leg>(); var leg = -1   // the route check
     var lanes = true; var marks = true; var needle: View? = null   // the arrow at the own position is a view of its own: turning it doesn't draw the map again
     var nav = false; var held = false; var trail = true   // navigation; the map was moved by hand; the red line
-    var free = Rect()  // paddings covered by bars and the panel
+    var free = Rect(); var low = 0  // paddings covered by bars and the panel; height of the line about the data at the lower edge
     private val d = resources.displayMetrics.density; private val tiles = Tiles(c.applicationContext) { invalidate() }
     private val world get() = 256.0 * d * 2.0.pow(zoom)
     private fun sx(lon: Double) = ((mx(lon) - cx) * world + width / 2.0).toFloat()
@@ -77,7 +77,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         override fun onDoubleTap(e: MotionEvent): Boolean { zoomAt(2.0, e.x, e.y); return true }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean { tap(e.x, e.y); return true }
     })
-    @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent): Boolean { pinch.onTouchEvent(e); if (!pinch.isInProgress) touch.onTouchEvent(e); return true }
+    @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent): Boolean { if (pull(e)) return true; pinch.onTouchEvent(e); if (!pinch.isInProgress) touch.onTouchEvent(e); return true }
     override fun computeScroll() { if (scroller.computeScrollOffset()) { cx += (scroller.currX - fx) / world; cy += (scroller.currY - fy) / world; fx = scroller.currX; fy = scroller.currY; hold(); postInvalidateOnAnimation() } }
     fun fit() {
         if (width == 0) return; val w = width - free.left - free.right - 8 * d; val h = height - free.top - free.bottom - 8 * d
@@ -184,9 +184,10 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         if (RectF.intersects(edge, RectF(0f, 0f, width.toFloat(), height.toFloat()))) g.drawRect(near(edge.left), near(edge.top), min(edge.right, width + m), min(edge.bottom, height + m), line); line.pathEffect = null
         if (zoom < 7.4) { write(g, tr("Forecast area", "Vorhersagegebiet"), edge.centerX(), edge.top - 11 * d, 12.5f, Paint.Align.CENTER); taken += RectF(edge.centerX() - 46 * d, edge.top - 21 * d, edge.centerX() + 46 * d, edge.top) }
         if (zoom >= FAR && lanes && base != "chart") drawAreas(g, if (dark && base == "simple") 0xF08AD0 else 0xA81E80)   // the chart has its own
-        if (zoom < FAR) { taken += edge; drawNames(g, dark); drawTrail(g); dot(g, dark); return }
-        val f = Store.fc ?: return; val n = f.hour(time)
+        if (zoom < FAR) { taken += edge; drawNames(g, dark); drawTrail(g); dot(g, dark); measures(g); return }
+        val f = Store.fc ?: return measures(g); val n = f.hour(time)
 
+        taken += RectF(free.left.toFloat(), edgeY - 17 * d, free.left + 170 * d, edgeY + 17 * d)
         // Places first: their names keep the arrows away.
         val seen = PLACES.map { Hit(sx(it.lon), sy(it.lat), it) }.filter { it.x > -20 * d && it.y > -20 * d && it.x < width + 20 * d && it.y < height + 20 * d }
         val main = setOf("Santa Barbara", "Marina del Rey", "Long Beach", "Dana Point", "San Diego", "Avalon", "Oceanside", "Santa Cruz Island"); val names = ArrayList<Triple<Hit, Float, Paint.Align>>()
@@ -222,7 +223,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         }
         if (way.isNotEmpty()) drawWay(g, hours); drawTrail(g); if (nav && way.size > 1) drawAim(g); for ((l, s) in ends) pin(g, sx(s.lon), sy(s.lat), l)
         for ((p, x, al) in names) write(g, p.s.name, x, p.y, 13f, al)
-        dot(g, dark)
+        dot(g, dark); measures(g)
     }
     // ---- the sea chart ---- same look as in app.js, which zooms one less
     private class Line(val from: Double, val kinds: IntRange, val light: String, val dark: String, val width: Float, val dash: FloatArray? = null) { var r = FloatArray(1024); var n = 0; val p = Path() }
@@ -358,12 +359,66 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         shape.moveTo(x + u * 14 - v * 6, y + v * 14 + u * 6); shape.lineTo(x + u * 22, y + v * 22); shape.lineTo(x + u * 14 + v * 6, y + v * 14 - u * 6)
         line.color = halo; line.strokeWidth = 5 * d; g.drawPath(shape, line); line.color = ink; line.strokeWidth = 2.4f * d; g.drawPath(shape, line)
     }
+    // ---- the ruler ---- same as in app.js
+    private var end = 0; private var gx = 0f; private var gy = 0f
+    /** One end of the ruler is under the finger. */
+    val grabbed get() = end != 0
+    private fun at(x: Float, y: Float) = Point(latOf(cy + (y - height / 2.0) / world), lonOf(cx + (x - width / 2.0) / world))
+    /** Lays the ruler on the map: from the own position if that can be seen, otherwise across the middle. */
+    fun measure() {
+        scroller.forceFinished(true)
+        val x = free.left + (width - free.left - free.right) / 2f; val y = free.top + (height - free.top - free.bottom) / 2f; val m = me; val px = m?.let { sx(it.lon) } ?: -1f; val py = m?.let { sy(it.lat) } ?: -1f
+        ruler = if (m != null && px > free.left && px < width - free.right && py > free.top && py < height - free.bottom) Ruler(Point(m.lat, m.lon), if (hypot(px - x, py - y) > 80 * d) at(x, y) else at(x, y - 110 * d), true) else Ruler(at(x - 90 * d, y), at(x + 90 * d, y), false)
+        invalidate()
+    }
+    /** Moves an end while it's dragged; a second finger goes back to zooming. */
+    private fun pull(e: MotionEvent): Boolean {
+        val q = ruler; if (q == null) { end = 0; return false }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { val a = hypot(sx(q.a.lon) - e.x, sy(q.a.lat) - e.y); val b = hypot(sx(q.b.lon) - e.x, sy(q.b.lat) - e.y); end = if (min(a, b) > 32 * d) 0 else if (b <= a) 2 else 1
+                if (end == 0) return false; scroller.forceFinished(true); val p = if (end == 1) q.a else q.b; gx = sx(p.lon) - e.x; gy = sy(p.lat) - e.y; return true }
+            MotionEvent.ACTION_MOVE -> { if (end == 0) return false; val p = at(e.x + gx, e.y + gy); if (end == 2) q.b = p else { if (q.tied && hypot(sx(q.a.lon) - sx(p.lon), sy(q.a.lat) - sy(p.lat)) < 8 * d) return true; q.a = p; q.tied = false }; invalidate(); return true }
+            MotionEvent.ACTION_POINTER_DOWN -> { end = 0; return false }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { val was = end; end = 0; return was != 0 }
+        }
+        return end != 0
+    }
+    private fun measures(g: Canvas) { drawScale(g); drawRuler(g) }
+    /** The scale at the lower edge, always there: nautical miles above the line, kilometres below it. */
+    private val edgeY get() = height - free.bottom - low - 20 * d
+    private fun drawScale(g: Canvas) {
+        val mile = (world / 21600 / cos(latOf(cy + (free.top - free.bottom) / 2.0 / world) * DEG)).toFloat(); val x = free.left + 14 * d; val y = edgeY   // one nautical mile on the screen
+        val top = nice(110.0 * d / mile, 6076.12); val under = nice(110.0 * d / mile * KMH, 1000.0); val a = (top.a * mile).toFloat(); val b = (under.a / KMH * mile).toFloat()
+        shape.rewind(); shape.moveTo(x, y); shape.lineTo(x + max(a, b), y); for (i in 0..top.n) { shape.moveTo(x + a * i / top.n, y); shape.rLineTo(0f, -(if (i % top.n == 0) 7 else 4) * d) }; for (i in 0..under.n) { shape.moveTo(x + b * i / under.n, y); shape.rLineTo(0f, (if (i % under.n == 0) 7 else 4) * d) }
+        line.color = halo; line.strokeWidth = 4.5f * d; g.drawPath(shape, line); line.color = ink; line.strokeWidth = 1.6f * d; g.drawPath(shape, line)
+        write(g, top.name(tr("nm", "sm"), "ft"), x + a + 5 * d, y - 8 * d, 12f, Paint.Align.LEFT); write(g, under.name("km", "m"), x + b + 5 * d, y + 9 * d, 12f, Paint.Align.LEFT)
+    }
+    private fun drawRuler(g: Canvas) {
+        val q = ruler ?: return; if (q.tied) me?.let { q.a = Point(it.lat, it.lon) }; val x0 = sx(q.a.lon); val y0 = sy(q.a.lat); val x1 = sx(q.b.lon); val y1 = sy(q.b.lat); val n = max(.01f, hypot(x1 - x0, y1 - y0)); val u = (x1 - x0) / n; val v = (y1 - y0) / n
+        // The part that can be seen, or some spare; the line itself may be far longer.
+        var s = 0f; var t = n; val m = 40 * d
+        for ((p, w, size) in listOf(Triple(x0, u, width), Triple(y0, v, height))) { if (abs(w) < 1e-4f) { if (p < -m || p > size + m) t = -1f; continue }; val a = (-m - p) / w; val b = (size + m - p) / w; s = max(s, min(a, b)); t = min(t, max(a, b)) }
+        if (t > s) { line.color = Color.WHITE; line.strokeWidth = 7 * d; g.drawLine(x0 + u * s, y0 + v * s, x0 + u * t, y0 + v * t, line); line.color = RULE; line.strokeWidth = 3 * d; g.drawLine(x0 + u * s, y0 + v * s, x0 + u * t, y0 + v * t, line) }
+        for ((x, y) in if (q.tied) listOf(x1 to y1) else listOf(x0 to y0, x1 to y1)) { if (x < -m || y < -m || x > width + m || y > height + m) continue; fill.color = Color.WHITE; g.drawCircle(x, y, 12 * d, fill); line.color = RULE; line.strokeWidth = 3 * d; g.drawCircle(x, y, 10.5f * d, line); fill.color = RULE; g.drawCircle(x, y, 3 * d, fill) }
+        // Beside the middle of what can be seen, always between the bars.
+        val far = miles(q.a, q.b); val a = Both.span(far).toString(); val b = course(q.a, q.b).let { "${degrees(it)} ${sector(it)}" }; text.style = Paint.Style.FILL; text.textAlign = Paint.Align.CENTER; text.textSize = 15 * d; val w = max(text.measureText(a), text.measureText(b)) / 2 + 10 * d; val h = 22 * d
+        val c = if (t > s) (max(s, 0f) + min(t, n)) / 2 else n / 2; val o = abs(v) * w + abs(u) * h + 14 * d
+        fun keep(v: Float, a: Float, b: Float) = if (a > b) (a + b) / 2 else v.coerceIn(a, b)
+        fun spot(side: Int) = PointF(x0 + u * c + v * side * o, y0 + v * c - u * side * o).let { p -> p to PointF(keep(p.x, free.left + w + 6 * d, width - free.right - w - 6 * d), keep(p.y, free.top + h + 8 * d, edgeY - h - 22 * d)) }
+        val up = if (u >= 0) 1 else -1; val (x, y) = listOf(spot(up), spot(-up)).minByOrNull { (p, q) -> hypot(p.x - q.x, p.y - q.y) }!!.second.let { it.x to it.y }   // above the line, unless there is no room
+        fill.color = Color.WHITE; g.drawRoundRect(x - w, y - h, x + w, y + h, 10 * d, 10 * d, fill); line.color = RULE; line.strokeWidth = 1.5f * d; g.drawRoundRect(x - w, y - h, x + w, y + h, 10 * d, 10 * d, line)
+        text.color = ink; g.drawText(a, x, y - 4 * d, text); g.drawText(b, x, y + 15 * d, text)
+    }
     private fun tap(x: Float, y: Float) {
+        ruler?.let { q -> val p = at(x, y); if (!q.tied && hypot(sx(q.a.lon) - x, sy(q.a.lat) - y) < hypot(sx(q.b.lon) - x, sy(q.b.lat) - y)) q.a = p else q.b = p; return invalidate() }
         if (zoom < FAR && x > sx(W) - 12 * d && x < sx(E) + 12 * d && y > sy(N) - 24 * d && y < sy(S) + 12 * d) return fit()   // from far away the area is a button
         val h = hits.filter { hypot(it.x - x, it.y - y) < (if (it.s.mark == null) 26 else 18) * d && !(routing && it.s.mark != null) }.minByOrNull { hypot(it.x - x, it.y - y) }; if (h != null) return if (h.leg >= 0) onLeg(h.leg) else onTap(h.s)
         val lat = latOf(cy + (y - height / 2.0) / world); val lon = lonOf(cx + (x - width / 2.0) / world); onTap(Spot(spotName(lat, lon), lat, lon))
     }
 }
+private const val RULE = 0xFF6A2BD9.toInt()
+/** Two ends; [tied] means the first one is the own position and goes with it. */
+class Ruler(var a: Point, var b: Point, var tied: Boolean)
 /** The arrow at the own position: where the phone points. It lies over the map and is only turned. */
 class Needle(c: Context) : View(c) {
     private val d = resources.displayMetrics.density; private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND; strokeWidth = 3 * d }

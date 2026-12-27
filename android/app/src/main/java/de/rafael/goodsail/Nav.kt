@@ -44,9 +44,11 @@ object Trail {
 }
 
 class Fix(val p: Point, val t: Long, val acc: Double, val kn: Double?, val cog: Double?)
-/** Navigation along the planned way. Shared by the screen and the service that goes on behind it. */
+/** Navigation along the planned way, and the position in the background. Shared by the screen and the service that goes on behind it. */
 object Nav {
     var on = false; private set
+    var rec = false; private set   // the position goes on in the background, also without navigation
+    var since = 0L; private set
     var way = emptyList<Point>(); private set
     var goal = ""; private set
     private var speed = 5.0
@@ -55,8 +57,14 @@ object Nav {
     val old get() = fix?.let { System.currentTimeMillis() - it.t > 60_000 } ?: false
     val pace get() = fix?.kn?.takeIf { it >= 1 } ?: speed
     fun guide(): Guide? = fix?.let { f -> if (way.size > 1) guide(way, f.p) else null }
-    fun follow(c: Context, w: List<Point>, to: String, kn: Double) { way = w; goal = to; speed = kn; if (!on) { on = true; if (old) fix = null; c.startForegroundService(Intent(c, Sailing::class.java)) } }
-    fun end(c: Context) { if (!on) return; on = false; c.stopService(Intent(c, Sailing::class.java)); ended?.invoke() }
+    fun follow(c: Context, w: List<Point>, to: String, kn: Double) { way = w; goal = to; speed = kn; if (!on) { on = true; if (old) fix = null; renew(c) } }
+    fun end(c: Context) { if (!on) return; on = false; renew(c); ended?.invoke() }
+    /** Wanted in the settings, and not stopped in the notification since. "rec" outlives the app being closed by Android. */
+    fun wanted(c: Context) = Prefs.get(c, "behind", "") == "yes" && Prefs.get(c, "rec", "") == "yes"
+    fun record(c: Context) { Prefs.set(c, "rec", "yes"); if (rec) return; rec = true; since = System.currentTimeMillis(); if (old) fix = null; renew(c) }
+    fun rest(c: Context) { Prefs.set(c, "rec", null); if (!rec) return; rec = false; renew(c) }
+    /** A running service is only told: starting it again from the background isn't always allowed. */
+    private fun renew(c: Context) { val s = Sailing.now; if (s != null) s.renew() else if (on || rec) c.startForegroundService(Intent(c, Sailing::class.java)) else c.stopService(Intent(c, Sailing::class.java)) }
     /** A new position. False when it's worse than what is known already. */
     fun take(c: Context, l: Location): Boolean {
         val o = fix; val acc = l.accuracy.toDouble(); if (o != null) { if (l.time == o.t && l.latitude == o.p.lat) return true; if (l.time < o.t || l.time - o.t < 15_000 && acc > max(30.0, 2 * o.acc)) return false }
@@ -67,27 +75,34 @@ object Nav {
     }
 }
 
-/** Keeps the position, the red line and the notification going while the screen is off or another app is open. Only during navigation. */
+/** Keeps the position, the red line and the notification going while the screen is off or another app is open: during navigation, and otherwise when that is wanted ("behind"). */
 class Sailing : Service() {
     private var told = 0L
-    private val listener = object : LocationListener { override fun onLocationChanged(l: Location) { if (Nav.on && Nav.take(this@Sailing, l) && l.time - told > 4000) { told = l.time; getSystemService(NotificationManager::class.java).notify(ID, sign()) } }; @Deprecated("") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}; override fun onProviderEnabled(p: String) {}; override fun onProviderDisabled(p: String) {} }
+    private val listener = object : LocationListener { override fun onLocationChanged(l: Location) { if ((Nav.on || Nav.rec) && Nav.take(this@Sailing, l) && l.time - told > 4000) { told = l.time; getSystemService(NotificationManager::class.java).notify(ID, sign()) } }; @Deprecated("") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}; override fun onProviderEnabled(p: String) {}; override fun onProviderDisabled(p: String) {} }
     override fun onBind(i: Intent?): IBinder? = null
+    override fun onCreate() { super.onCreate(); now = this }
+    /** After navigation or recording began or ended. */
+    fun renew() { if (Nav.on || Nav.rec) getSystemService(NotificationManager::class.java).notify(ID, sign()) else { now = null; stopSelf() } }
     @SuppressLint("MissingPermission") override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("nav", "Navigation", NotificationManager.IMPORTANCE_LOW))
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID, sign(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) else startForeground(ID, sign())
-            if (i?.action == END || !Nav.on) { Nav.end(this); stopSelf() } else getSystemService(LocationManager::class.java).run { removeUpdates(listener); if (LocationManager.GPS_PROVIDER in allProviders) requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000, 5f, listener) }
-        } catch (_: SecurityException) { Nav.end(this); stopSelf() }   // the location permission was taken away
+            if (i?.action == END) Nav.end(this) else if (i?.action == REST) Nav.rest(this)
+            if (!Nav.on && !Nav.rec) { now = null; stopSelf() } else if (i?.action == null) getSystemService(LocationManager::class.java).run { removeUpdates(listener); if (LocationManager.GPS_PROVIDER in allProviders) requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000, 5f, listener) }
+        } catch (_: SecurityException) { Nav.end(this); Nav.rest(this); now = null; stopSelf() }   // the location permission was taken away
         return START_NOT_STICKY
     }
-    override fun onDestroy() { getSystemService(LocationManager::class.java).removeUpdates(listener); super.onDestroy() }
+    override fun onDestroy() { if (now === this) now = null; getSystemService(LocationManager::class.java).removeUpdates(listener); super.onDestroy() }
     private fun sign(): Notification {
         val g = Nav.guide(); val now = System.currentTimeMillis()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun plain() = Notification.Builder(this, "nav").setSmallIcon(R.drawable.ic_sail).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open).apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
+        if (!Nav.on) return plain().setContentTitle(tr("GPS is on, the red line goes on", "GPS ist an, die rote Linie läuft weiter"))
+            .setContentText((if (Nav.fix == null) tr("Looking for your position…", "Suche deine Position…") else Nav.fix?.kn?.let { Both.slow(it).toString() } ?: tr("Speed unknown", "Tempo unbekannt")) + tr(", since ", ", seit ") + clock(Nav.since))
+            .addAction(Notification.Action.Builder(null, tr("Stop", "Anhalten"), PendingIntent.getService(this, 3, Intent(this, Sailing::class.java).setAction(REST), PendingIntent.FLAG_IMMUTABLE)).build()).build()
         val end = PendingIntent.getService(this, 1, Intent(this, Sailing::class.java).setAction(END), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, "nav").setSmallIcon(R.drawable.ic_sail).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open).setContentTitle(if (g == null) tr("To ${Nav.goal}", "Ziel: ${Nav.goal}") else if (g.arrived) tr("Arrived: ${Nav.goal}", "Angekommen: ${Nav.goal}") else tr("Steer ${degrees(g.steer)} ${sector(g.steer)}", "Steuere ${degrees(g.steer)} ${sector(g.steer)}"))
-            .setContentText(if (g == null) tr("Looking for your position…", "Suche deine Position…") else if (g.arrived) tr("The red line goes on until you end it", "Die rote Linie läuft weiter, bis du sie beendest") else tr("${Both.far(g.left)}, arrive ${clock(now + (g.left / Nav.pace * HOUR).toLong())}", "${Both.far(g.left)}, an ${clock(now + (g.left / Nav.pace * HOUR).toLong())}")).addAction(Notification.Action.Builder(null, tr("End navigation", "Navigation beenden"), end).build())
-            .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }.build()
+        return plain().setContentTitle(if (g == null) tr("To ${Nav.goal}", "Ziel: ${Nav.goal}") else if (g.arrived) tr("Arrived: ${Nav.goal}", "Angekommen: ${Nav.goal}") else tr("Steer ${degrees(g.steer)} ${sector(g.steer)}", "Steuere ${degrees(g.steer)} ${sector(g.steer)}"))
+            .setContentText(if (g == null) tr("Looking for your position…", "Suche deine Position…") else if (g.arrived) tr("The red line goes on until you end it", "Die rote Linie läuft weiter, bis du sie beendest") else tr("${Both.far(g.left)}, arrive ${clock(now + (g.left / Nav.pace * HOUR).toLong())}", "${Both.far(g.left)}, an ${clock(now + (g.left / Nav.pace * HOUR).toLong())}")).addAction(Notification.Action.Builder(null, tr("End navigation", "Navigation beenden"), end).build()).build()
     }
-    private companion object { const val ID = 7; const val END = "end" }
+    companion object { private const val ID = 7; private const val END = "end"; private const val REST = "rest"; @SuppressLint("StaticFieldLeak") var now: Sailing? = null; private set }
 }

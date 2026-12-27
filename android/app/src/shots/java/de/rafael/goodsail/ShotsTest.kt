@@ -139,6 +139,40 @@ class ShotsTest {
     @Test @Config(sdk = [36], qualifiers = "sw711dp-w1138dp-h711dp-land-xhdpi") fun germanWide() = german("de-wide", true)
 
     /** Saving a section with pictures from the real services, then the map without a connection. */
+    /** The ruler, and the position going on in the background. */
+    private fun ruling(theme: String, lang: String) {
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", if (theme.startsWith("light")) "light" else "dark"); Lang.choose(c, lang); Sea.zoom = 0.0; Sea.ruler = null; Trail.clear(c); for (k in listOf("behind", "rec", "ruled")) Prefs.set(c, k, null)
+        shadowOf(c as android.app.Application).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS)
+        val gps = shadowOf(c.getSystemService(android.location.LocationManager::class.java)); gps.setProviderEnabled("gps", true); var t = System.currentTimeMillis() - 200_000
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView; fun find(d: String) = find(root, d) ?: error("no $d in ${texts(root)}")
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        fun at(lat: Double, lon: Double) { t += 2100; gps.simulateLocation(android.location.Location("gps").apply { latitude = lat; longitude = lon; speed = 2.8f; bearing = 180f; accuracy = 6f; time = t; elapsedRealtimeNanos = t * 1_000_000 }); shadowOf(Looper.getMainLooper()).idle() }
+        val sea = sea(root)!!; sea.base = "chart"; Sea.zoom = 12.0; sea.go(PLACES.first { it.name == "Avalon" }); settle(6); val d = m.resources.displayMetrics.density; fun ruler() = Sea.ruler!!.let { "${Both.span(miles(it.a, it.b))} ${degrees(course(it.a, it.b))} tied ${it.tied}" }
+        find(tr("Ruler", "Lineal")).performClick(); settle(4); println("$theme laid: ${ruler()}"); shot(m, "$theme-u1ruler")
+        fun drag(x0: Float, y0: Float, x1: Float, y1: Float) { val n = android.os.SystemClock.uptimeMillis(); for ((i, act) in listOf(0, 2, 2, 2, 1).withIndex()) { val f = minOf(i, 3) / 3f; android.view.MotionEvent.obtain(n, n + i * 20, act, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 0).let { sea.dispatchTouchEvent(it); it.recycle() } }; settle(12) }
+        fun x(p: Point) = ((mx(p.lon) - Sea.cx) * 256 * d * Math.pow(2.0, Sea.zoom) + sea.width / 2).toFloat()
+        fun y(p: Point) = ((my(p.lat) - Sea.cy) * 256 * d * Math.pow(2.0, Sea.zoom) + sea.height / 2).toFloat()
+        val before = Sea.cx to Sea.cy; val b0 = Sea.ruler!!.b; val a0 = Sea.ruler!!.a; drag(x(b0) + 10 * d, y(b0), x(b0) - 20 * d, y(b0) + 90 * d); println("$theme dragged: ${ruler()}"); assertTrue(before == Sea.cx to Sea.cy && Sea.ruler!!.a === a0 && Math.abs(y(Sea.ruler!!.b) - y(b0) - 90 * d) < 3); shot(m, "$theme-u2dragged")
+        drag(x(b0) - 10 * d, y(b0) - 100 * d, x(b0) - 70 * d, y(b0) - 60 * d); assertTrue("the map moves beside the ruler", before != Sea.cx to Sea.cy)
+        find(tr("Ruler", "Lineal")).performClick(); settle(3); assertTrue(Sea.ruler == null); Sea.zoom = 5.0; sea.fling(); find(tr("Ruler", "Lineal")).performClick(); settle(3); shot(m, "$theme-u3far"); find(tr("Ruler", "Lineal")).performClick()
+        for ((n, z, k) in listOf(Triple("u8", 9.0, "simple"), Triple("u9", 15.3, "chart"))) { sea.base = k; Sea.zoom = z; sea.go(PLACES.first { it.name == "Avalon" }); settle(6); shot(m, "$theme-$n") }; sea.base = "chart"
+        // The position: asked once, then a service that goes on after the app is left.
+        val app = shadowOf(c as android.app.Application); while (app.nextStartedService != null) { }; at(33.36, -118.31); Sea.zoom = 12.0; find(tr("Show my position", "Meine Position zeigen")).performClick(); settle(4); assertTrue(app.peekNextStartedService() == null)
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()!!.let { val v = it.window!!.decorView; val o = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(o)); File("build/shots/$theme-u4ask.png").outputStream().use { f -> o.compress(Bitmap.CompressFormat.PNG, 90, f) }; it.getButton(-1).performClick() }; settle(4)
+        println("$theme service: ${app.peekNextStartedService()}"); assertTrue(Nav.rec); val service = Robolectric.buildService(Sailing::class.java).create().startCommand(0, 1); at(33.359, -118.31); find(tr("Ruler", "Lineal")).performClick(); settle(3); assertTrue(Sea.ruler!!.tied); val r0 = ruler(); at(33.355, -118.30); settle(3); println("$theme $r0 -> ${ruler()}"); shot(m, "$theme-u5tied")
+        fun told() = shadowOf(c.getSystemService(android.app.NotificationManager::class.java)).allNotifications.map { "${it.extras.getCharSequence("android.title")} | ${it.extras.getCharSequence("android.text")} | ${it.actions?.map { x -> x.title }}" }
+        a.pause().stop(); val n = Trail.marks.size; for (i in 1..20) at(33.355 - i * .001, -118.30); println("$theme behind: ${Trail.marks.size - n} new points, ${told()}"); assertTrue(Trail.marks.size - n == 20)
+        a.restart().start().resume(); settle(6); shot(m, "$theme-u6back"); a.pause().stop()
+        service.withIntent(android.content.Intent(c, Sailing::class.java).setAction("rest")).startCommand(0, 2); assertTrue(!Nav.rec && !Nav.wanted(c)); service.destroy(); val k = Trail.marks.size; at(33.3, -118.30); assertTrue(Trail.marks.size == k)
+        a.restart().start().resume(); settle(4); assertTrue("stopped stays stopped", !Nav.rec); a.pause().stop().destroy()
+        val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(6); val w = q.get().window.decorView; val box = scroll(w)!!; (find(w, tr("Keep GPS on in the background", "GPS im Hintergrund anlassen")) ?: error("no switch")).let { v -> var y = 0; var p: View = v; while (p !== box) { y += p.top; p = p.parent as View }; box.scrollTo(0, y - 500) }; settle(4); shot(q.get(), "$theme-u7settings"); q.pause().stop().destroy()
+        Sea.ruler = null; Lang.choose(c, ""); s.stop(0)
+    }
+    @Test fun rulerDark() = ruling("dark", "de")
+    @Test fun rulerLight() = ruling("light", "en")
+    @Test @Config(sdk = [36], qualifiers = "w780dp-h360dp-land-xxhdpi") fun rulerSide() = ruling("light-side", "en")
+    @Test @Config(sdk = [36], qualifiers = "sw711dp-w711dp-h1138dp-port-xhdpi") fun rulerTall() = ruling("dark-tall", "de")
     private fun saving(theme: String, lang: String) {
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val b = File("src/shots/data/" + x.requestURI.path.substringAfterLast('/')).readBytes(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
         Store.server = "http://127.0.0.1:${s.address.port}"; Prefs.set(c, "ui", theme); Lang.choose(c, lang); Sea.zoom = 0.0; Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).run { copyPixelsToBuffer(java.nio.ByteBuffer.allocateDirect(16)); copyPixelsToBuffer(java.nio.ShortBuffer.allocate(8)) }; File(c.filesDir, "maps").deleteRecursively()
