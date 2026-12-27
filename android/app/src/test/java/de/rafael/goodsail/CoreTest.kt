@@ -167,4 +167,14 @@ class CoreTest {
     @Test fun scaleOfTheMap() {
         fun mile(x: Double) = nice(x, 6076.12).name("nm", "ft")
         assertEquals("5 nm", mile(9.9)); assertEquals("200 nm", mile(260.0)); assertEquals("1 nm", mile(1.3)); assertEquals("0.2 nm", mile(.4)); assertEquals("0.1 nm", mile(.1)); assertEquals("500 ft", mile(.09)); assertEquals("50 m", nice(.07, 1000.0).name("km", "m")); assertEquals(5.0, nice(9.9, 1.0).a, 1e-9) }
+    @Test fun serverAddresses() {
+        assertEquals(listOf("https://sail.example.org"), addresses(" sail.example.org/ ")); assertEquals(listOf("http://192.168.1.20:8111", "https://192.168.1.20:8111"), addresses("192.168.1.20:8111"))
+        assertEquals(listOf("http://pi:8111", "https://pi:8111"), addresses("pi:8111")); assertEquals(listOf("http://sail.example.org"), addresses("http://sail.example.org")); assertEquals(listOf("https://x.org/sail"), addresses("https://x.org/sail/"))
+        assertEquals(listOf("https://172.40.0.1"), addresses("172.40.0.1")); for (s in listOf("", "ftp://x.org", "my server", "https://", "http://a b")) assertEquals(s, emptyList<String>(), addresses(s))
+    }
+    @Test fun whiteWithoutPicture() {
+        val w = 64; val sea = 0xFF204060.toInt(); val white = -1; val px = IntArray(w * w) { if (it / w < 53) white else sea }; px[60 * w + 5] = white
+        assertTrue(cutWhite(px, w)); assertEquals(0, px[0]); assertEquals(0, px[52 * w + 7]); assertEquals(sea, px[53 * w + 7]); assertEquals(white, px[60 * w + 5])
+        val roof = IntArray(w * w) { if (it / w < 16 && it % w < 16) white else sea }; assertFalse(cutWhite(roof, w)); assertEquals(white, roof[0])
+    }
 }

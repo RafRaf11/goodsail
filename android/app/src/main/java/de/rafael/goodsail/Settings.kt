@@ -79,6 +79,11 @@ class SettingsActivity : Activity() {
         }
         if (Trail.marks.isNotEmpty()) button(tr("Delete the red line", "Rote Linie löschen"), false, Palette.red) { Trail.clear(a); fill() }
 
+        group("Server")
+        val at = Store.server.orEmpty()
+        note(if (at.isEmpty()) tr("None yet. The forecast comes from a small server that you run yourself.", "Noch keiner. Die Vorhersage kommt von einem kleinen Server, den du selbst betreibst.") else tr("The forecast comes from $at", "Die Vorhersage kommt von $at"))
+        button(if (at.isEmpty()) tr("Enter the address", "Adresse eingeben") else tr("Change the address", "Adresse ändern"), at.isEmpty()) { askServer(a) { Store.update(a); fill() } }
+
         val f = Store.fc
         fun t(k: String) = f?.head?.optJSONObject("runs")?.str(k)?.takeIf { it.isNotEmpty() }?.let { "${dayText(time(it))}, ${clock(time(it))}" } ?: tr("not available", "nicht verfügbar")
         group("Offline")
@@ -93,7 +98,7 @@ class SettingsActivity : Activity() {
             tr("Measurements: National Data Buoy Center. Tides: NOAA CO-OPS. Warnings: National Weather Service", "Messwerte: National Data Buoy Center. Gezeiten: NOAA CO-OPS. Warnungen: National Weather Service"),
             tr("Shipping lanes and restricted areas: NOAA charts and federal rules (33 CFR) of December 2026. New closures are only in the Local Notice to Mariners and on VHF 16", "Fahrspuren und Sperrgebiete: NOAA-Karten und US-Vorschriften (33 CFR) vom Dezember 2026. Neue Sperrungen stehen nur in der Local Notice to Mariners und kommen auf UKW 16"),
             tr("Buoys, lights, rocks, wrecks and soundings: NOAA electronic charts of ${chart.made}. Buoys can be moved: the Local Notice to Mariners has the latest", "Tonnen, Leuchtfeuer, Felsen, Wracks und Lotungen: elektronische Karten der NOAA vom ${chart.made}. Tonnen können verlegt werden: Aktuelles steht in der Local Notice to Mariners"),
-            tr("Chart: NOAA ENC, not for navigation. Depths: NOAA NCEI. Satellite: USGS and Esri. Coastline: © OpenStreetMap contributors", "Seekarte: NOAA ENC, nicht zum Navigieren. Tiefen: NOAA NCEI. Satellit: USGS und Esri. Küstenlinie: © OpenStreetMap-Mitwirkende"))) note(s)
+            tr("Chart: NOAA ENC, not for navigation. Depths: NOAA NCEI. Satellite and aerial pictures: USGS, The National Map, and USDA. Coastline: © OpenStreetMap contributors", "Seekarte: NOAA ENC, nicht zum Navigieren. Tiefen: NOAA NCEI. Satelliten- und Luftbilder: USGS, The National Map, und USDA. Küstenlinie: © OpenStreetMap-Mitwirkende"))) note(s)
         note(tr("Your position, compass, red line, home spot and limits stay on this device.", "Deine Position, der Kompass, die rote Linie, dein Heimatort und deine Grenzen bleiben auf diesem Gerät."))
     }
 

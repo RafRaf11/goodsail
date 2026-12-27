@@ -454,3 +454,26 @@ fun clip(p: DoubleArray, n0: Int, x0: Double, y0: Double, x1: Double, y1: Double
     }
     return a
 }
+
+/** What an entered server address can mean, the most likely first; empty when it isn't one. Unencrypted without being asked for only at home. */
+fun addresses(entered: String): List<String> {
+    val s = entered.trim().trimEnd('/'); val scheme = Regex("^([a-z]+)://", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.lowercase()
+    if (scheme != null && scheme != "http" && scheme != "https") return emptyList()
+    val rest = if (scheme != null) s.substring(scheme.length + 3) else s
+    val host = Regex("^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:\\d{1,5})?(/[A-Za-z0-9._~/-]*)?$").find(rest)?.groupValues?.get(1)?.lowercase() ?: return emptyList()
+    if (scheme != null) return listOf("$scheme://$rest")
+    val home = '.' !in host || Regex("^(10|127|192\\.168|172\\.(1[6-9]|2\\d|3[01])|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7]))\\.[0-9.]+$").matches(host) || listOf(".local", ".lan", ".home", ".internal", ".home.arpa", ".box").any { host.endsWith(it) }
+    return if (home) listOf("http://$rest", "https://$rest") else listOf("https://$rest")
+}
+
+/** Makes the white places without a picture see-through: whole blocks of 8 x 8 first, then the white next to them. A few white roofs don't count. Same in app.js. */
+fun cutWhite(px: IntArray, w: Int): Boolean {
+    val h = px.size / w; fun white(c: Int, least: Int) = c ushr 24 != 0 && (c shr 16 and 255) >= least && (c shr 8 and 255) >= least && (c and 255) >= least
+    val blocks = ArrayList<Int>()
+    for (y in 0..h - 8 step 8) for (x in 0..w - 8 step 8) if ((0 until 64).all { white(px[(y + it / 8) * w + x + it % 8], 252) }) blocks += y * w + x
+    if (blocks.size < 48) return false
+    val todo = IntArray(px.size); var n = 0
+    for (b in blocks) for (i in 0 until 64) { val p = b + i / 8 * w + i % 8; px[p] = 0; todo[n++] = p }
+    while (n > 0) { val p = todo[--n]; val x = p % w; for (q in intArrayOf(if (x > 0) p - 1 else -1, if (x < w - 1) p + 1 else -1, p - w, p + w)) if (q >= 0 && q < px.size && white(px[q], 225)) { px[q] = 0; todo[n++] = q } }
+    return true
+}

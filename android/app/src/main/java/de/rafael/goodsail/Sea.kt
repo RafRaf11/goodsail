@@ -28,7 +28,6 @@ private val ROAD_FROM = doubleArrayOf(5.0, 6.5, 8.6, 10.2); private val ROAD_WID
 private val ROAD_LIGHT = arrayOf("#D08A3C", "#D6A35F", "#B3A88F", "#C3BAA5"); private val ROAD_DARK = arrayOf("#A97B3F", "#8C6B40", "#4F6785", "#40546E")
 private val NAME_FROM = doubleArrayOf(5.0, 8.3, 9.3, 9.8, 11.2, 3.0, 5.6, 7.2, 99.0, 8.8); private val NAME_SIZE = floatArrayOf(14f, 13f, 12.5f, 12f, 11.5f, 13f, 12.5f, 12f, 0f, 10.5f)
 
-private const val LABELS = 12.0   // from here on the satellite map has Esri's names and roads instead of the own ones, which also work without a connection
 private const val FAR = 5.4   // further out, only the marked area is shown and not what is in it
 
 /** The map: ground, colours for the chosen hour, arrows, buoys, places. Everything is drawn here, so it also works without a connection. */
@@ -66,7 +65,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     // From Canada to the south of Mexico; the forecast covers the marked part of it.
     private val least get() = max(3.6, ln(max(width, 1) / d / 56.0) / ln(2.0))
     internal fun fling() = hold()   // for the pictures in the tests
-    private val most get() = if (base == "photo") 21.0 else 15.5
+    private val most get() = if (base == "photo") 18.0 else 15.5
     private fun hold() { zoom = zoom.coerceIn(least, most); cx = cx.coerceIn(mx(-136.0), mx(-84.0)); cy = cy.coerceIn(my(52.0), my(11.0)); invalidate() }
     private fun zoomAt(f: Double, x: Float, y: Float) { val a = (x - width / 2.0) / world; val b = (y - height / 2.0) / world; val z = zoom; zoom = (zoom + ln(f) / ln(2.0)).coerceIn(least, most); val g = 1 - 2.0.pow(z - zoom); cx += a * g; cy += b * g; hold() }
     private val pinch = ScaleGestureDetector(c, object : ScaleGestureDetector.SimpleOnScaleGestureListener() { override fun onScale(g: ScaleGestureDetector): Boolean { zoomAt(g.scaleFactor.toDouble(), g.focusX, g.focusY); return true } })
@@ -132,7 +131,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
     private fun drawNames(g: Canvas, dark: Boolean) {
         val night = dark && base == "simple"; val s = world
         for (n in geo.names) {
-            if (zoom < NAME_FROM[n.level] || base == "chart" && n.y < my(S) || base == "photo" && zoom >= LABELS) continue;   // the chart has its own, up to the Mexican border
+            if (zoom < NAME_FROM[n.level] || base == "chart" && n.y < my(S)) continue;   // the chart has its own, up to the Mexican border
             val x = ((n.x - cx) * s + width / 2.0).toFloat(); val y = ((n.y - cy) * s + height / 2.0).toFloat(); if (x < 0 || y < 0 || x > width || y > height) continue
             val sign = n.level == 9; text.textSize = NAME_SIZE[n.level] * d; text.textAlign = Paint.Align.CENTER; val w = text.measureText(n.name) + 8 * d; if (!room(x - w / 2, y - 9 * d, w, 18 * d)) continue; val b = y - (text.ascent() + text.descent()) / 2; text.style = Paint.Style.FILL
             if (sign) { fill.color = Color.parseColor(if (night) "#3A4C66" else "#FFFFFF"); g.drawRoundRect(x - w / 2, y - 8 * d, x + w / 2, y + 8 * d, 4 * d, 4 * d, fill); line.color = Color.parseColor(if (night) "#C79A55" else "#A8702A"); line.strokeWidth = d; g.drawRoundRect(x - w / 2, y - 8 * d, x + w / 2, y + 8 * d, 4 * d, 4 * d, line) }
@@ -140,15 +139,15 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
             text.color = Color.parseColor(if (night) "#C9D5E4" else "#3C3A33"); g.drawText(n.name, x, b, text)
         }
     }
-    /** Roads and the border, on the simple map and from afar on the satellite one. */
+    /** Roads and the border, on the simple map and over the satellite pictures; there they get faint close by, where the picture shows them itself. */
     private fun drawRoads(g: Canvas, dark: Boolean) {
         val wide = (1 + (zoom - 8).coerceIn(0.0, 6.0) * .22).toFloat() * d; road.strokeCap = Paint.Cap.ROUND
-        for (c in 3 downTo 0) { road.color = Color.parseColor(if (dark) ROAD_DARK[c] else ROAD_LIGHT[c]); road.strokeWidth = ROAD_WIDE[c] * wide; if (filled[c] > 0) g.drawLines(roads[c], 0, filled[c], road) }
+        for (c in 3 downTo 0) { road.color = Color.parseColor(if (dark) ROAD_DARK[c] else ROAD_LIGHT[c]); if (base == "photo") road.alpha = (255 * (1 - (zoom - 13) / 3 * .65)).toInt().coerceIn(89, 255); road.strokeWidth = ROAD_WIDE[c] * wide; if (filled[c] > 0) g.drawLines(roads[c], 0, filled[c], road) }
         road.color = Color.parseColor(if (dark) "#8E9DB2" else "#8A8272"); road.strokeWidth = 1.4f * d; if (filled[4] > 0) g.drawLines(roads[4], 0, filled[4], road)
     }
     private fun drawTiles(g: Canvas, kind: String) {
-        val photo = kind == "photo"   // sharper than the names, whose letters would get too small
-        val z = (zoom + if (photo && d > 1.3f) 1.5 else if (photo || kind == "chart") .5 else .0).roundToInt().coerceIn(3, when (kind) { "photo" -> 20; "chart" -> 16; else -> 19 }); val n = 1 shl z; val s = world / n
+        val photo = kind == "photo"
+        val z = (zoom + if (photo && d > 1.3f) 1.5 else .5).roundToInt().coerceIn(3, 16); val n = 1 shl z; val s = world / n
         val x0 = floor((cx * world - width / 2.0) / s).toInt(); val x1 = floor((cx * world + width / 2.0) / s).toInt(); val y0 = floor((cy * world - height / 2.0) / s).toInt(); val y1 = floor((cy * world + height / 2.0) / s).toInt()
         for (y in y0..y1) for (x in x0..x1) {
             val l = x * s - cx * world + width / 2.0; val t = y * s - cy * world + height / 2.0; val to = RectF(l.toFloat(), t.toFloat(), (l + s).toFloat() + .6f, (t + s).toFloat() + .6f)
@@ -170,7 +169,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
         val dark = Palette.dark; hits.clear(); taken.clear()
         g.drawColor(Color.parseColor(if (dark) "#0F2036" else "#CFE0EC")); val path = coastPath()
         if (base != "simple") { drawLand(g, path, dark); drawTiles(g, base) }   // the simple map shows where there are no pictures
-        if (base == "photo") if (zoom >= LABELS) { drawTiles(g, "streets"); drawTiles(g, "places") } else drawRoads(g, false)
+        if (base == "photo") drawRoads(g, false)
         val veil = when (base) { "simple" -> 217; "chart" -> 97; else -> (128 * (15.5 - zoom) / 2.5).toInt().coerceIn(0, 128) }   // close by, the picture itself matters
         if (veil > 0) field?.let { b ->
             pic.alpha = veil; g.save(); if (base != "simple") g.clipOutPath(path)

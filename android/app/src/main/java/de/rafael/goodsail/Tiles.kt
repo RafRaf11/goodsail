@@ -16,9 +16,8 @@ import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-private val ESRI = mapOf("photo" to "World_Imagery", "streets" to "Reference/World_Transportation", "places" to "Reference/World_Boundaries_and_Places")
 
-/** Map pictures. The nautical chart up to zoom 12 is in the app, sections the user saved are in [Maps], the rest comes from NOAA and Esri and is kept for a while. */
+/** Map pictures. The nautical chart up to zoom 12 is in the app, sections the user saved are in [Maps], the rest comes from NOAA and USGS and is kept for a while. */
 class Tiles(private val c: Context, private val ready: () -> Unit) {
     private val memory = object : LruCache<String, Bitmap>(110_000_000) { override fun sizeOf(k: String, v: Bitmap) = v.allocationByteCount }
     private val asked = ConcurrentHashMap<String, Long>(); private val main = Handler(Looper.getMainLooper())
@@ -30,7 +29,8 @@ class Tiles(private val c: Context, private val ready: () -> Unit) {
     fun has(z: Int, x: Int, y: Int) = index.containsKey(key(z, x, y))
     private val dir = File(c.cacheDir, "tiles").apply { mkdirs() }
 
-    init { pool.execute { Maps.load(c); main.post(ready) } }
+    init { pool.execute { dir.listFiles { _, n -> n.startsWith("photo-") || n.startsWith("streets-") || n.startsWith("places-") }?.forEach { it.delete() }   // Esri's, up to 0.11
+        Maps.load(c); main.post(ready) } }
     private val none = ConcurrentHashMap.newKeySet<String>()
     /** There is no picture this fine of the place. */
     fun missing(kind: String, z: Int, x: Int, y: Int) = "$kind-$z-$x-$y" in none
@@ -46,14 +46,22 @@ class Tiles(private val c: Context, private val ready: () -> Unit) {
     private fun load(kind: String, k: String, z: Int, x: Int, y: Int): Bitmap? {
         if (kind == "chart" && z <= 12) index[key(z, x, y)]?.let { o -> val b = ByteArray(chart.getInt(o + 4)); chart.duplicate().apply { position(chart.getInt(o)); get(b) }; return BitmapFactory.decodeByteArray(b, 0, b.size) }
         if (kind == "chart") Maps.read(c, z, x, y)?.let { return it }
-        val f = File(dir, k)
-        if (f.exists()) BitmapFactory.decodeFile(f.path)?.let { f.setLastModified(System.currentTimeMillis()); return it }
-        // NOAA's zoom counts from 2. Esri would send a grey picture for a missing one.
-        val u = if (kind == "chart") "https://gis.charttools.noaa.gov/arcgis/rest/services/MarineChart_Services/NOAACharts/MapServer/tile/${z - 2}/$y/$x" else "https://services.arcgisonline.com/ArcGIS/rest/services/${ESRI[kind]}/MapServer/tile/$z/$y/$x?blankTile=false"
+        val f = File(dir, if (kind == "photo") "usgs-$z-$x-$y" else k)
+        if (f.exists()) picture(f.readBytes(), kind)?.let { f.setLastModified(System.currentTimeMillis()); return it }
+        // NOAA's zoom counts from 2.
+        val u = if (kind == "chart") "https://gis.charttools.noaa.gov/arcgis/rest/services/MarineChart_Services/NOAACharts/MapServer/tile/${z - 2}/$y/$x" else "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/$z/$y/$x"
         val h = URL(u).openConnection() as HttpURLConnection
         val b = try { h.connectTimeout = 10000; h.readTimeout = 25000; h.setRequestProperty("User-Agent", "sailing-forecast-app"); if (h.responseCode == 404) none += k; if (h.responseCode != 200) return null; h.inputStream.use { it.readBytes() } } finally { h.disconnect() }
-        val p = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return null
-        val t = File(dir, "$k.new${Thread.currentThread().id}"); t.writeBytes(b); t.renameTo(f); return p
+        val p = picture(b, kind) ?: return null
+        val t = File(dir, "${f.name}.new${Thread.currentThread().id}"); t.writeBytes(b); t.renameTo(f); return p
+    }
+    /** USGS paints white where it has no picture (Mexico, open sea) in the JPEGs; the PNGs are see-through there. */
+    private fun picture(b: ByteArray, kind: String): Bitmap? {
+        if (kind != "photo" || b.size < 2 || b[0] != 0xFF.toByte()) return BitmapFactory.decodeByteArray(b, 0, b.size)
+        val p = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inMutable = true }) ?: return null
+        val px = IntArray(p.width * p.height); p.getPixels(px, 0, p.width, 0, 0, p.width, p.height)
+        if (cutWhite(px, p.width)) { p.setHasAlpha(true); p.setPixels(px, 0, p.width, 0, 0, p.width, p.height) }
+        return p
     }
     fun close() { pool.shutdownNow(); val all = dir.listFiles() ?: return; if (all.sumOf { it.length() } > 300_000_000) all.sortedBy { it.lastModified() }.take(all.size / 2).forEach { it.delete() } }
 }

@@ -53,12 +53,23 @@ const borderColour = () => (isDark() ? "#8E9DB2" : "#8A8272"), seaColour = () =>
 
 // From Canada to the south of Mexico; the forecast covers the marked part of it.
 const least = () => Math.max(2.6, Math.log2(innerWidth / 112)), FAR = 4.6; // further out than FAR, only the marked area is shown and not what is in it
-// Satellite: pictures, roads and names come from Esri. Not every place has the finest pictures: then the coarser ones stay.
-const ESRI = "esri://services.arcgisonline.com/ArcGIS/rest/services/", MOST = { simple: 15, chart: 15, photo: 20 }, LABELS = 11; // from LABELS on Esri's names replace the own ones, which also work without a connection
-maplibregl.addProtocol("esri", async ({ url }, { signal }) => {
-  const r = await fetch("https" + url.slice(4) + "?blankTile=false", { signal }).catch((e) => { if (signal.aborted) throw e; }); // a missing picture answers without permission to read it
-  if (!r?.ok) throw new Error("no picture"); return { data: await r.arrayBuffer() };
+// Satellite: pictures from USGS, down to about 2 m; roads and names are the own ones. Where there is no picture, the simple map shows.
+const MOST = { simple: 15, chart: 15, photo: 17 };
+maplibregl.addProtocol("usgs", async ({ url }, { signal }) => {
+  const r = await fetch("https" + url.slice(4), { signal }).catch((e) => { if (signal.aborted) throw e; });
+  if (!r?.ok) throw new Error("no picture"); const data = await r.arrayBuffer(); if (new Uint8Array(data)[0] !== 0xff) return { data }; // the PNGs are already see-through where nothing is
+  const b = await createImageBitmap(new Blob([data])), c = el("canvas", { width: b.width, height: b.height }), g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(b, 0, 0);
+  const img = g.getImageData(0, 0, b.width, b.height); if (!cutWhite(new Uint32Array(img.data.buffer), b.width)) return { data }; g.putImageData(img, 0, 0); return { data: await createImageBitmap(c) };
 });
+// The JPEGs are white where there is no picture: whole blocks of 8 x 8 first, then the white next to them. A few white roofs don't count. Same in the app's Core.kt.
+function cutWhite(px, w) {
+  const h = px.length / w, white = (c, least) => c >>> 24 && (c & 255) >= least && ((c >> 8) & 255) >= least && ((c >> 16) & 255) >= least, todo = [];
+  for (let y = 0; y <= h - 8; y += 8) next: for (let x = 0; x <= w - 8; x += 8) { for (let i = 0; i < 64; i++) if (!white(px[(y + (i >> 3)) * w + x + (i & 7)], 252)) continue next; for (let i = 0; i < 64; i++) todo.push((y + (i >> 3)) * w + x + (i & 7)); }
+  if (todo.length < 48 * 64) return false;
+  for (const p of todo) px[p] = 0;
+  while (todo.length) { const p = todo.pop(), x = p % w; for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < px.length && white(px[q], 225)) { px[q] = 0; todo.push(q); } }
+  return true;
+}
 function makeMap() {
   map = new maplibregl.Map({
     container: "map", attributionControl: { compact: true, customAttribution: "NOAA · © OpenStreetMap contributors" }, transformRequest: (url) => ({ url: url.replace(/\/tile\/z(\d+)\//, (_, z) => `/tile/${z - 2}/`) }), dragRotate: false, pitchWithRotate: false, touchPitch: false, minZoom: least(), maxZoom: 15,
@@ -68,9 +79,7 @@ function makeMap() {
         chartwide: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 3, maxzoom: 17 },
         chart: { type: "raster", tiles: [location.origin + "/chart/{z}/{x}/{y}.webp"], tileSize: 256, minzoom: 6, maxzoom: 12, bounds: [-121.1, 32.2, -116.95, 34.8], attribution: "Chart: NOAA ENC, not for navigation" },
         chartfine: { type: "raster", tiles: [NOAA], tileSize: 256, minzoom: 13, maxzoom: 17, bounds: [-121.1, 32.2, -116.95, 34.8] },
-        photo: { type: "raster", tiles: [ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: devicePixelRatio > 1.3 ? 128 : 256, maxzoom: 20, attribution: "Esri, Maxar, Earthstar Geographics" },
-        streets: { type: "raster", tiles: [ESRI + "Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, minzoom: LABELS, maxzoom: 19 },
-        places: { type: "raster", tiles: [ESRI + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, minzoom: LABELS, maxzoom: 19 },
+        photo: { type: "raster", tiles: ["usgs://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"], tileSize: devicePixelRatio > 1.3 ? 128 : 256, maxzoom: 16, attribution: "USGS The National Map, USDA" },
         field: { type: "canvas", canvas: field, animate: false, coordinates: [[B.w, B.n], [B.e, B.n], [B.e, B.s], [B.w, B.s]] },
         land: { type: "geojson", data: S.geo.land, tolerance: 0.2 }, detail: { type: "geojson", data: S.detail, tolerance: 0.3 }, zones: { type: "geojson", data: S.geo.zones }, lines: { type: "geojson", data: S.lines, tolerance: 0.3 },
       },
@@ -78,7 +87,6 @@ function makeMap() {
         { id: "bg", type: "background", paint: { "background-color": seaColour() } },
         { id: "land", type: "fill", source: "land", paint: { "fill-color": landColour() } }, // also under the pictures: they don't reach everywhere
         { id: "photo", type: "raster", source: "photo", layout: { visibility: "none" } },
-        ...["streets", "places"].map((id) => ({ id, type: "raster", source: id, minzoom: LABELS, layout: { visibility: "none" } })),
         { id: "chartwide", type: "raster", source: "chartwide", layout: { visibility: "none" } },
         { id: "chart", type: "raster", source: "chart", layout: { visibility: "none" }, paint: { "raster-fade-duration": 0 } },
         { id: "chartfine", type: "raster", source: "chartfine", minzoom: 11.5, layout: { visibility: "none" } },
@@ -109,8 +117,8 @@ function restyle() {
   map.setPaintProperty("bg", "background-color", seaColour());
   map.setPaintProperty("land", "fill-color", landColour());
   map.setPaintProperty("coast", "line-color", coast());
-  show("chart", S.base === "chart"); show("chartwide", S.base === "chart"); show("border", S.base !== "chart"); map.setPaintProperty("border", "line-color", borderColour()); show("chartfine", S.base === "chart"); for (const id of ["photo", "streets", "places"]) show(id, S.base === "photo"); map.setMaxZoom(MOST[S.base]); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
-  for (let k = 0; k < 4; k++) { show("road" + k, S.base !== "chart"); map.setLayerZoomRange("road" + k, ROAD_FROM[k], S.base === "photo" ? LABELS : 24); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
+  show("chart", S.base === "chart"); show("chartwide", S.base === "chart"); show("border", S.base !== "chart"); map.setPaintProperty("border", "line-color", borderColour()); show("chartfine", S.base === "chart"); show("photo", S.base === "photo"); map.setMaxZoom(MOST[S.base]); show("coast", S.base === "simple"); show("lakes", S.base === "simple"); map.setPaintProperty("lakes", "fill-color", lakeColour());
+  for (let k = 0; k < 4; k++) { show("road" + k, S.base !== "chart"); map.setPaintProperty("road" + k, "line-opacity", S.base === "photo" ? ["interpolate", ["linear"], ["zoom"], 12, 1, 15, 0.35] : 1); map.setPaintProperty("road" + k, "line-color", roadColour(k)); }
   for (const [id] of LINES) { show(id, S.marks && S.base !== "chart"); map.setPaintProperty(id, "line-color", lineColour(id)); }
   map.setPaintProperty("field", "raster-opacity", S.base === "simple" ? 0.85 : S.base === "chart" ? 0.38 : ["interpolate", ["linear"], ["zoom"], 12, 0.5, 14.5, 0]); // close by, the picture itself matters
 }
@@ -183,7 +191,7 @@ function drawMap() {
 
   // Cities and road numbers on land; the closer, the more. The chart has its own, up to the Mexican border.
   for (const [name, lat, lon, level] of S.names) {
-    if (zoom < NAME_FROM[level] || (S.base === "chart" && lat > B.s) || (S.base === "photo" && zoom >= LABELS)) continue;
+    if (zoom < NAME_FROM[level] || (S.base === "chart" && lat > B.s)) continue;
     const q = map.project([lon, lat]); if (q.x < 0 || q.y < 0 || q.x > W || q.y > H) continue;
     g.font = `600 ${NAME_SIZE[level]}px system-ui,sans-serif`; const w = g.measureText(name).width + 8; if (!free(q.x - w / 2, q.y - 9, w, 18)) continue;
     g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";

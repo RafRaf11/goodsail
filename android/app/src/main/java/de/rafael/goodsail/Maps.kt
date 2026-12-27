@@ -60,7 +60,7 @@ class Section(val id: Long, val name: String, val box: Box, val finest: Int, val
 
 /**
  * Sections of the nautical chart saved for good, for places without a connection. NOAA's charts are public domain.
- * Only the chart (owner's wish); Esri's satellite pictures may not be downloaded in bulk anyway.
+ * Only the chart (owner's wish).
  */
 object Maps {
     private const val URL_OF_TILES = "https://gis.charttools.noaa.gov/arcgis/rest/services/MarineChart_Services/NOAACharts/MapServer/tile"

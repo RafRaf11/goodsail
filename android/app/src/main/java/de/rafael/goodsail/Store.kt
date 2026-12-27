@@ -63,7 +63,8 @@ class Plan(val key: String, val way: List<Point>, val danger: Danger, val list: 
 
 /** The forecast and the rest. The saved copy is there at once, the network only makes it newer. */
 object Store {
-    var server = "https://sail.rmanhart.org"
+    /** Where the forecast comes from: a server the user runs. Empty: none entered yet. Null until [load]. */
+    @Volatile var server: String? = null
     private val NAMES = listOf("forecast.bin", "obs.json", "warnings.json", "tides.json")
     @Volatile var fc: Forecast? = null; private set
     @Volatile var buoys = emptyList<Buoy>(); private set
@@ -99,6 +100,8 @@ object Store {
         version++
     }
     fun load(c: Context) { synchronized(opening) {
+        // Up to 0.11 the address was fixed: whoever comes from there keeps it.
+        if (server == null) { if (Prefs.get(c, "server", "").isEmpty() && File(dir(c), "forecast.bin").exists()) Prefs.set(c, "server", "https://sail.rmanhart.org"); server = Prefs.get(c, "server", "") }
         if (loaded) return
         for (n in NAMES) File(dir(c), n).takeIf { it.exists() }?.let { f -> try { read(n, f.readBytes()) } catch (_: Exception) { f.delete() } }
         loaded = true
@@ -116,7 +119,7 @@ object Store {
     }
     /** Runs in the calling thread. True when everything is as new as on the server. */
     @Synchronized fun refresh(c: Context): Boolean {
-        load(c); busy = true; part = 0f; renewed = false; var ok = 0; var told = 0L; tell()
+        load(c); if (server.isNullOrEmpty()) { busy = false; return false }; busy = true; part = 0f; renewed = false; var ok = 0; var told = 0L; tell()
         for ((i, n) in NAMES.withIndex()) try {
             val base = WEIGHT.take(i).sum(); part = base; getting = n; main.post { progress?.invoke() }
             // The forecast is the big one: only fetch it when there is a newer one.
@@ -128,7 +131,7 @@ object Store {
         } catch (_: Exception) { /* keep the saved one */ }
         part = 1f; busy = false; failed = ok < NAMES.size; tell(); return !failed
     }
-    fun update(c: Context) { val a = c.applicationContext; if (!busy) { busy = true; tell(); work.execute { refresh(a) } } }
+    fun update(c: Context) { val a = c.applicationContext; if (!busy && !server.isNullOrEmpty()) { busy = true; tell(); work.execute { refresh(a) } } }
 
     fun warningsAt(c: Context, s: Spot, t: Long? = null): List<Warning> { val z = geo(c).zonesAt(s); return warnings.orEmpty().filter { w -> w.zones.any { it in z } && (t == null || w.activeAt(t)) } }
     fun rating(c: Context, s: Spot, t: Long, l: Limits): Rating = fc?.let { rate(it.at(it.hour(t), s.lat, s.lon), warningsAt(c, s, t), l).there(geo(c).areasAt(s)) } ?: Rating(NONE, listOf(tr("no forecast", "keine Vorhersage")))

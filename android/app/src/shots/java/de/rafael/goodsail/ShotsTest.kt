@@ -207,4 +207,25 @@ class ShotsTest {
     }
     @Test fun saveMapDark() = saving("dark", "de")
     @Test fun saveMapLight() = saving("light", "en")
+    /** A first start without a server: the question, a wrong address, the right one. Then the pictures from USGS. */
+    private fun first(theme: String) {
+        var there = false
+        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); s.createContext("/") { x -> val n = x.requestURI.path.substringAfterLast('/'); val b = if (n == "health") """{"ok":true,"minutes":{"forecast.bin":12}}""".toByteArray() else File("src/shots/data/$n").readBytes(); x.sendResponseHeaders(if (there) 200 else 502, b.size.toLong()); x.responseBody.use { it.write(b) } }; s.start()
+        Store.server = ""; Prefs.set(c, "ui", if (theme == "firstDark") "dark" else "light"); Lang.choose(c, if (theme == "firstDark") "de" else "en"); Sea.zoom = 0.0
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup(); settle(40); val m = a.get(); val root = m.window.decorView
+        fun box() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        fun draw(n: String) { val v = box().window!!.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b)); File("build/shots").mkdirs(); File("build/shots/$theme-$n.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        assertTrue(box().isShowing); draw("1ask"); fun field(v: View): android.widget.EditText? = if (v is android.widget.EditText) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { field(v.getChildAt(it)) } else null
+        val go = box().getButton(android.app.AlertDialog.BUTTON_POSITIVE); val f = field(box().window!!.decorView)!!
+        f.setText("my boat"); go.performClick(); settle(3); println("$theme odd: ${texts(box().window!!.decorView).last { it.length > 30 }}"); f.setText("127.0.0.1:${s.address.port}"); go.performClick(); settle(25); assertTrue(box().isShowing); println("$theme silent: ${texts(box().window!!.decorView).last { it.length > 30 }}"); draw("2no")
+        box().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick(); settle(5); shot(m, "$theme-3none")
+        find(root, tr("Update the forecast", "Vorhersage aktualisieren"))!!.performClick(); settle(5); assertTrue(box().isShowing); there = true; field(box().window!!.decorView)!!.setText("127.0.0.1:${s.address.port}"); box().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(); settle(50)
+        assertTrue(!box().isShowing); assertTrue(Store.fc != null); println("$theme server: ${Store.server} ${Prefs.get(c, "server", "")}"); shot(m, "$theme-4on")
+        fun sea(v: View): Sea? = if (v is Sea) v else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { sea(v.getChildAt(it)) } else null
+        val sea = sea(root)!!; sea.base = "photo"
+        for ((n, z) in listOf("p1" to 9.6, "p2" to 10.6, "p3" to 14.0, "p4" to 17.8)) { Sea.zoom = z; sea.go(Spot("", if (n == "p2") 32.6 else 33.346, if (n == "p2") -117.15 else -118.325)); shot(m, "$theme-photo$n") }
+        a.pause().stop().destroy(); val q = Robolectric.buildActivity(SettingsActivity::class.java).setup(); settle(4); scroll(q.get().window.decorView)!!.scrollTo(0, 5600); settle(4); shot(q.get(), "$theme-5settings"); q.pause().stop().destroy(); s.stop(0)
+    }
+    @Test fun firstLight() = first("firstLight")
+    @Test fun firstDark() = first("firstDark")
 }
