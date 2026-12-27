@@ -112,7 +112,7 @@ class Sea(c: Context, private val geo: Geo) : View(c) {
                 p.moveTo(o[0].toFloat(), o[1].toFloat()); for (i in 1 until o.size / 2) p.lineTo(o[2 * i].toFloat(), o[2 * i + 1].toFloat()); p.close()
             }
             return p }
-        val far = zoom < 7.5; coast = area(if (far) geo.coastFar else geo.coast); filled.fill(0); if (base != "simple") { lakes = Path(); return coast }
+        val far = zoom < 7.5; coast = area(if (far) geo.coastFar else geo.coast); filled.fill(0); if (base == "chart") { lakes = Path(); return coast }   // the satellite map needs the roads too
         lakes = area((if (far) geo.roadsFar else geo.roads).filter { it.kind == 4 })
         for (g in if (far) geo.roadsFar else geo.roads) {
             val c = if (g.kind == 6) 4 else g.kind; if (g.kind == 4 || c < 4 && zoom < ROAD_FROM[c] || !seen(g)) continue; var x0 = g.p[0] * s + ox; var y0 = g.p[1] * s + oy; val last = g.p.size / 2 - 1
