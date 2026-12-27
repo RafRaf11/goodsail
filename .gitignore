@@ -12,3 +12,4 @@ android/app/build/
 android/local.properties
 *.apk
 android/app/src/shots/data/
+CLAUDE.local.md

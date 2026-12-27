@@ -1,10 +1,8 @@
 # Goodsail: notes for Claude
 
-Read PLAN.md for what's done and what the owner chose.
+Read PLAN.md for what's done and what the owner chose. Where it runs is in `CLAUDE.local.md` (not in the repo).
 
-- **Where:** `/opt/goodsail` on prod-docker, port 8111, `./deploy/deploy.sh`. Containers `web` (server.py) and `ingest` (ingest.py). `data/` stays on the server; everything in it can be fetched again.
-- **Public** https://sail.rmanhart.org, no login: Cloudflare tunnel → NPM hand-written block in `/data/nginx/custom/http.conf` → 8111. Access log is off on purpose.
-- **Only use nomads.ncep.noaa.gov, not NOAA's Amazon buckets:** the owner's Pi-hole blocks `s3-w.us-east-1.amazonaws.com`. Don't work around it. NOMADS cuts out the region itself (filter scripts) and wants < 120 requests a minute.
+- **Data comes from nomads.ncep.noaa.gov only, not from NOAA's Amazon buckets.** NOMADS cuts out the region itself (filter scripts) and wants < 120 requests a minute.
 - **Models:** HRRR 0–48 h, then NBM (hourly to 36 h, 3-hourly after). Waves: NWPS from offices lox + sgx, gaps from GFS wave. Currents: WCOFS regular grid by OPeNDAP. HRRR wind is relative to its grid and is turned to true north; checked against NBM (within 3°). In light wind the buoys can differ by 20–30°, that's real.
 - **forecast.bin:** uint32 header length, JSON header, then uint8 [field][hour][row][col], 255 = no data. `core.js` reads it. Change `v` when the format changes: devices keep old files.
 - **Rating** is in `core.js` (`rate`), with tests. No wind or wave data must never give "good".

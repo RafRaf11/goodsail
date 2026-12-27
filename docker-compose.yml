@@ -1,4 +1,4 @@
-# Goodsail on prod-docker, /opt/goodsail. Prepared data: /opt/goodsail/data (everything in it can be fetched again).
+# Prepared data goes to ./data (everything in it can be fetched again).
 x-common: &common
   build: server
   image: goodsail
